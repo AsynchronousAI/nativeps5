@@ -1,0 +1,52 @@
+# God of War Sons of Sparta (PS5, Unity IL2CPP player, AGC graphics). Schema: games/schema.tsv. See README.md for status and what is open.
+# key<TAB>value, comments on their own lines. No game data: identifiers, counts and switches only.
+# The environment the title needs inside the translated program (the Unity switches) is the translator profile profiles/PPSA28997.json
+# (base: profiles/engines/unity-ps5.json) of nativeps5-recomp, baked into the translated program; the rows below are what `nps5 run` adds
+# on top. They do not repeat the profile. Not validated by `nps5 regress` (no smoke.tsv, no validated.tsv yet).
+
+# ---- Identity ----
+title_id	PPSA28997
+name	God of War Sons of Sparta
+engine	Unity (PS5 player, IL2CPP: the game code is a translated companion module); FMOD audio; video through libSceAvPlayer (Unity VideoPlayer)
+graphics	AGC through the Kyty route; URP-style 1080p targets; the intro clip is an NV12 video blit
+build	01.008.001	eboot=0a58e696c480f431	size=34751276
+package	01.008.001
+stage	S6
+
+# ---- Translated binary lineage (one row per release line the title was run on) ----
+# Each is a retranslation of the same eboot with that recomp commit; the host address shift of each build was not recorded.
+lineage	v124	recomp=70e2942	v1.2.4 release smoke (rc3, 170 s, no fault); the first line that boots (the SAROS-only shims for sceKernelGetOperationMode and _sceLibcInternalThreadAtexit were added to it)
+lineage	v125	recomp=bce11fe	v1.2.5 candidate smoke (two 170 s runs, no fault)
+
+# ---- Back end ----
+gpu	kyty
+preset	titles/kyty-preset.env
+window	1920x1080
+# the guest direct-memory pool of every bring-up run
+direct_mem_mib	13824
+
+# ---- Timing / run limits ----
+# a start reaches the intro in a few seconds, the splash needs the pad script, the first level is reached at about 19,000 presents
+run_secs	default=150	max=300
+cache	kind=none
+
+# ---- Environment words (deltas over the preset; why: README.md, "What the profile needs and why") ----
+env	NPS5_WINDOW_TITLE_NAME=Sparta	-	window title label
+env	NPS5_GPU=kyty	gpu=kyty	back end selector word
+env	kk_fake_depth_bounds=true	-	KosmicKrisp: Metal has depth bounds only on the newest GPU family (every bring-up run set it)
+env	NPS5_SELF_MEM_LIMIT_MB=17408	gpu=kyty	footprint guard; the title stays at about 7.4 GB, the guard is never raised
+env_forbidden	KYTY_EOP_TIMESTAMPS=gpu	Metal counter heaps kernel-panicked the Mac
+# KYTY_FPS_LIMIT is not forbidden but must not be used on this title (README, Known issues)
+
+# ---- Facts ----
+fact.content_version	01.008.001 (sce_sys/param.json contentVersion), master 01.00; VideoOut uses the SDK 11 era buffer API
+fact.boot_config	gfx jobs on (managed and native), video-out width 1920, pixel format 0, HDR off
+fact.dump	about 25 GB as dumped; the eboot is 34.8 MB, the C# code (Il2cppUserAssemblies) is the largest of 12 companion modules
+fact.translate	345,143 functions discovered, 341,529 emitted, 36 unsupported-instruction stubs, about 4.5 min of emit, a 638 MB program; no NPS5_SEED_AFTER_UD2 needed
+fact.imports	eboot 614 imports (452 shims, 161 unresolved at the time of the first scan); about 1,600 unresolved sce::Np::CppWebApi entries from PSN.prx (online features, NPS5_UNRESOLVED_RET0)
+fact.kyty_route	121 of 121 exports bound and 138 graphics NIDs bound on Kyty v1.2.4 (route rows 101-137 added for this title; rows 0-100 unchanged so ASTRO binds as before)
+fact.footprint_gb	7.3-7.4 in a 150 s run on the v1.3.x Kyty
+fact.frame_time	v1.3.1: p50 9.1 ms, p99 14.4 ms (150 s, M5 Pro 24 GB); v1.2.4 smoke: 115 fps average, p50 8.0, p99 14.6; older 5-minute runs 88-95 fps, p99 16-22 ms; uncapped
+fact.stream	intro clip: 17.5 s, 59.94 fps, 1080p, no audio track
+fact.dim_title_frame	the dim first frame is frame 0 of the intro clip drawn by the NV12 video blit into an RGBA8 target; its diagonal seam is in the video, not a Kyty or overlay bug
+fact.warm_cache	a cold shader cache adds about 3.4 s of live compiles and about 500 skipped draws in the first 30 s; a warm one 2222 ms -> 45 ms of waited draws
