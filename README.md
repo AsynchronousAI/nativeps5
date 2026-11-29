@@ -4,7 +4,49 @@ Play your own PlayStation 5 games natively on Apple silicon Macs. The game's x86
 
 It is not an emulator: there is no JIT and no interpreter. Nothing from any game is in this repository or in its component repositories, and the project is not affiliated with Sony Interactive Entertainment or any game publisher. "PlayStation" and "PS5" are trademarks of their owners.
 
-[Where the project is](#where-the-project-is) · [Games](#games) · [Performance](#performance) · [Status and limitations](#status-and-limitations) · [How it fits together](#how-it-fits-together) · [Requirements](#requirements) · [How to play](#how-to-play) · [Contributing](#contributing) · [Acknowledgements](#acknowledgements) · [License](#license)
+[Games](#games) · [Limitations](#limitations) · [Where the project is](#where-the-project-is) · [Performance](#performance) · [How it fits together](#how-it-fits-together) · [Requirements](#requirements) · [How to play](#how-to-play) · [Contributing](#contributing) · [Acknowledgements](#acknowledgements) · [License](#license)
+
+## Games
+
+You need your own legally dumped copy of each game. Each game's note records the tested version and Mac, frame rates, settings and known issues.
+
+| Game | Title ID | Version | Status |
+|---|---|---|---|
+| [ASTRO BOT](games/PPSA21564/README.md) | `PPSA21564` | 01.007 | **Supported (preview).** Title, world map and every level tried show a correct picture; controller works. Performance table below. |
+| [SAROS](games/PPSA07631/README.md) | `PPSA07631` | 01.005.002 | **Plays, not yet measured.** Builds and starts with v1.4.1 or later (v1.4.0 and v1.3.x could not build it). Unreal Engine 5.5, Kyty back end, MetalFX 720p scene to 4K. On an M5 Pro, three 150 s player-path runs ended DONE_FIXED and a user played it in a level with a DualSense: it plays well. **Frame rate: not measured, no claim.** The warm shader list (1,392 shaders, 410 pipelines) is built behind the loading card on the first start (206 s on an M5 Pro from an empty cache; v1.4.4: about 10 minutes after the shader-compiler change, 9 min 46 s measured) and later starts compiled 0 shaders live. Needs about 16.5 GB of memory on the first start. Start it with `nps5 run PPSA07631 --play` (the .app skips the warm list). |
+| God of War Sons of Sparta | `PPSA28997` | 01.008 | **Playable.** Unity IL2CPP player: boots, plays the intro (press Cross to skip it), the title menu, a new game and the intro cutscene, and renders the first level (the Cyclops fight) correctly with HUD, text and parallax; about 88 fps uncapped (p99 22 ms) measured on an M4 Pro on 2026-11-23, and the v1.2.4 smoke run on an M5 Pro averaged about 115 fps (p50 8.0 ms). Audio and a real-controller session are not verified; only the first level has been tried. No game profile folder yet. |
+| [Cronos: The New Dawn](games/PPSA24096/README.md) | `PPSA24096` | 01.010.000 | **Bring-up only, not supported.** Boots to the menu and into the game with a warm cache; no gameplay frame rate measured, no profile yet. |
+| [A Game About Digging A Hole](games/PPSA30552/README.md) | `PPSA30552` | not recorded | **Bring-up, not finished.** On the AnyPS5 back end; the menu, intro cutscene and gameplay run. |
+
+[games/README.md](games/README.md) explains the per-game profiles. Other titles are not supported; the translator is generic but each game needs its own profile and fixes.
+
+## Limitations
+
+### General
+
+- **Preview software.** Apple silicon only. ASTRO BOT is the one supported title; verified on an M4 Pro and an M5 Pro (24 GB) with macOS 26 and 27. M1, M2 and M3 Macs are untested.
+- **You need your own legally dumped copy** of the game; nothing from any game is here or in the components.
+- **Memory:** 24 GB or more. `nps5 run` keeps a memory self-limit (about 18.9 GB on a 24 GB Mac) that is never raised for a scene. A 16 GB Mac will not run an ASTRO BOT level or SAROS.
+
+### Per game
+
+- **ASTRO BOT, memory:** entering "Apes on the Loose" right after other levels can end the game with exit code 86 (the memory self-limit) on 24 GB Macs. A footprint governor lowers the footprint (one measured run, no exit 86), but it is not proven to prevent it: restart and enter the level from the world map.
+- **ASTRO BOT, level:** catching the ape very quickly at the end of "Apes on the Loose" can stop the level from finishing: let it run for a moment first. In Sky Garden the flower-pod switch does not pop up and the pull bar is already out, so that puzzle cannot be finished.
+- **ASTRO BOT, picture:** PlayStation symbols look garbled in the warp from the world map into a level. Astro's visor cracks flickered now and then in the crash-landing close-up before v1.1 and were clean in the v1.1 checks. Levels not in the shipped shader list may still compile some shaders on first visit (short stutters).
+- **SAROS:** frame rate not measured; needs about 16.5 GB on the first start; starting `SAROS.app` directly skips the warm shader list, use `nps5 run PPSA07631 --play`.
+- **God of War Sons of Sparta:** only the intro and the first level have been played; audio and a real-controller session are not verified; no game profile folder (its settings live in the translator's Unity engine profile, which already sets the FMOD socket-option mapping, so nothing extra to enable).
+- **Cronos, A Game About Digging A Hole:** bring-up only, see the Games table.
+
+### Platform and behaviour
+
+- **Speed:** below the console's in most scenes; the GPU back end and, in the busiest levels, the CPU cost of draw submission are the limits. See the performance table.
+- **First start:** rebuilds the shader cache (times under Performance). The first-start crash at the end of the loading card (an Apple Metal bug hit when MetalFX starts during the shader-archive save) is fixed since v1.4.2. SAROS: the first start with an empty cache opens and closes a small warm-up window by itself, which is not a crash.
+- **macOS 27:** M4 Pro class and M5 class are checked by our OS gate; M6 class is not gated on macOS 27.
+- **Saves:** early-preview data. Keep a backup of your save folder.
+- **Controller:** DualSense, DualShock 4, Switch Pro and Xbox pads through SDL; DualSense haptics; motion controls need a pad with a gyro.
+- **No online features and no trophies.**
+
+Details and causes: [ASTRO BOT known issues](games/PPSA21564/README.md#known-issues), [the SAROS note](games/PPSA07631/README.md) and the "Known limits" of each release in [CHANGELOG.md](CHANGELOG.md).
 
 ## Where the project is
 
@@ -17,20 +59,6 @@ The latest release is **v1.4.4** (see [CHANGELOG.md](CHANGELOG.md) for every rel
 
 What is not there yet: frame rates are below the console's in most scenes, a 16 GB Mac cannot run these titles, only ASTRO BOT is far enough along to call supported, and there are no online features or trophies. Details below.
 
-## Games
-
-You need your own legally dumped copy of each game. Each game's note records the tested version and Mac, frame rates, settings and known issues.
-
-| Game | Title ID | Version | Status |
-|---|---|---|---|
-| [ASTRO BOT](games/PPSA21564/README.md) | `PPSA21564` | 01.007 | **Supported (preview).** Title, world map and every level tried show a correct picture; controller works. Performance table below. |
-| [SAROS](games/PPSA07631/README.md) | `PPSA07631` | 01.005.002 | **Plays, not yet measured.** Builds and starts with v1.4.1 or later (v1.4.0 and v1.3.x could not build it). Unreal Engine 5.5, Kyty back end, MetalFX 720p scene to 4K. On an M5 Pro, three 150 s player-path runs ended DONE_FIXED and a user played it in a level with a DualSense: it plays well. **Frame rate: not measured, no claim.** The warm shader list (1,392 shaders, 410 pipelines) is built behind the loading card on the first start (206 s on an M5 Pro from an empty cache; v1.4.4: about 10 minutes after the shader-compiler change, 9 min 46 s measured) and later starts compiled 0 shaders live. Needs about 16.5 GB of memory on the first start. Start it with `nps5 run PPSA07631 --play` (the .app skips the warm list). |
-| God of War Sons of Sparta | `PPSA28997` | 01.008 | **Experimental.** Unity IL2CPP player: boots, plays the intro (press Cross to skip it), the title menu, a new game and the first level in scripted runs on an M5 Pro; the v1.2.4 smoke run averaged about 115 fps (p50 8.0 ms). Audio and a real-controller session are not verified. No game profile folder yet. |
-| [Cronos: The New Dawn](games/PPSA24096/README.md) | `PPSA24096` | 01.010.000 | **Bring-up only, not supported.** Boots to the menu and into the game with a warm cache; no gameplay frame rate measured, no profile yet. |
-| [A Game About Digging A Hole](games/PPSA30552/README.md) | `PPSA30552` | not recorded | **Bring-up, not finished.** On the AnyPS5 back end; the menu, intro cutscene and gameplay run. |
-
-[games/README.md](games/README.md) explains the per-game profiles. Other titles are not supported; the translator is generic but each game needs its own profile and fixes.
-
 ## Performance
 
 All numbers are measured, from [CHANGELOG.md](CHANGELOG.md) and the game notes, on the Macs named. They are not promises for your Mac, and some are from older releases (marked). A number that was not measured is not given.
@@ -41,29 +69,12 @@ All numbers are measured, from [CHANGELOG.md](CHANGELOG.md) and the game notes, 
 | ASTRO BOT, Sky Garden | 14.6 fps in v1.0.3, about 17 fps in v1.1; mean frame time 36.9-37.2 ms at about 100 % game speed in v1.4.0 | M4 Pro (v1.0.3, v1.1); M5 Pro (v1.4.0) |
 | ASTRO BOT, Apes on the Loose | median frame 34.4 ms to 32.9 ms with the v1.4.3 GPU conversion of the indirect mesh draw | M5 Pro, v1.4.3 |
 | ASTRO BOT, native 1080p (`NPS5_ASTRO_UPSCALING=off`) | world map 25.6 fps, `hoover_beach` about 20 fps, Sky Garden 13-16 fps | M4 Pro, v1.0 |
-| God of War Sons of Sparta | about 115 fps average in the first level | M5 Pro, v1.2.4 |
+| God of War Sons of Sparta | about 88 fps uncapped (p99 22 ms) on an M4 Pro, 2026-11-23; about 115 fps average (p50 8.0 ms) in the v1.2.4 smoke run | M4 Pro; M5 Pro, v1.2.4 |
 | SAROS | not measured | |
 
 What the settings do: MetalFX spatial upscaling renders the scene at 720p by default (menus and text stay sharp, edges look more jagged than native); the automatic render scale drops ASTRO BOT to 540p while frames take over 33 ms (about 6 % shorter frames in Sky Garden); real-time priority for the GPU threads (about -6 % frame time in an A/B/A); lossless depth compression kept. The v1.4.4 changes to our Metal shaders are per-shader timings (for example 0.88 to 0.90 of the time for two compute shaders on an M4 Pro and an M5 Pro), not frame-rate claims.
 
 **Shader cache.** The first start after installing or updating rebuilds the shader cache once behind a loading card. v1.4.4 measured from an empty cache: ASTRO BOT 17 min 37 s on an M5 Pro and 16 min 32 s on an M4 Pro laptop (with other work running); SAROS 9 min 46 s on an M5 Pro. Later starts are unchanged. Updating macOS keeps your shader history.
-
-## Status and limitations
-
-- **Preview software.** Apple silicon only. ASTRO BOT is the one supported title; verified on an M4 Pro and an M5 Pro (24 GB) with macOS 26 and 27. M1, M2 and M3 Macs are untested.
-- **You need your own legally dumped copy** of the game; nothing from any game is here or in the components.
-- **Memory:** 24 GB or more. `nps5 run` keeps a memory self-limit (about 18.9 GB on a 24 GB Mac) that is never raised for a scene. A 16 GB Mac will not run an ASTRO BOT level or SAROS.
-- **ASTRO BOT, memory:** entering "Apes on the Loose" right after other levels can end the game with exit code 86 (the memory self-limit) on 24 GB Macs. A footprint governor lowers the footprint (one measured run, no exit 86), but it is not proven to prevent it: restart and enter the level from the world map.
-- **ASTRO BOT, level:** catching the ape very quickly at the end of "Apes on the Loose" can stop the level from finishing: let it run for a moment first. In Sky Garden the flower-pod switch does not pop up and the pull bar is already out, so that puzzle cannot be finished.
-- **ASTRO BOT, picture:** PlayStation symbols look garbled in the warp from the world map into a level. Astro's visor cracks flickered now and then in the crash-landing close-up before v1.1 and were clean in the v1.1 checks. Levels not in the shipped shader list may still compile some shaders on first visit (short stutters).
-- **Speed:** below the console's in most scenes; the GPU back end and, in the busiest levels, the CPU cost of draw submission are the limits. See the performance table.
-- **First start:** rebuilds the shader cache (above). The first-start crash at the end of the loading card (an Apple Metal bug hit when MetalFX starts during the shader-archive save) is fixed since v1.4.2. SAROS: the first start with an empty cache opens and closes a small warm-up window by itself, which is not a crash.
-- **macOS 27:** M4 Pro class and M5 class are checked by our OS gate; M6 class is not gated on macOS 27.
-- **Saves:** early-preview data. Keep a backup of your save folder.
-- **Controller:** DualSense, DualShock 4, Switch Pro and Xbox pads through SDL; DualSense haptics; motion controls need a pad with a gyro.
-- **No online features and no trophies.**
-
-Details and causes: [ASTRO BOT known issues](games/PPSA21564/README.md#known-issues), [the SAROS note](games/PPSA07631/README.md) and the "Known limits" of each release in [CHANGELOG.md](CHANGELOG.md).
 
 ## How it fits together
 
