@@ -82,7 +82,15 @@ class GameRun(unittest.TestCase):
         self.assertFalse(self.ok(game(arch=a.replace("compiled 0", "compiled 17"))))
         self.assertFalse(self.ok(game(arch=a.replace("libraries 0", "libraries 11"))))
         self.assertFalse(self.ok(game(extra="[kk-metallib] miss ab 1.0 ms (2562 B msl, hits 4 misses 1)")))
-        self.assertFalse(self.ok(game(extra="Compute prewarm: 3 requested, 3 built and published (1 ms), 0 dropped (x), 0 failed; 0 requested")))
+        self.assertFalse(self.ok(game(extra="Compute prewarm: 3 requested, 2 built and published (1 ms), 0 dropped (x), 1 failed; 0 requested")))
+
+    def test_launch_compute_prewarm_is_an_archive_load_not_a_compile(self):
+        # v1.4.5 playtest: the launch replay requested and built 170 compute pipelines while KK compiled 0 (all archive hits)
+        line = "Compute prewarm: 170 requested, 170 built and published (237.9 ms), 0 dropped (a dispatch built it first), 0 failed; 0 requested ahead"
+        self.assertTrue(self.ok(game(extra=line)))
+        a = game().split("\n")[2]                                   # a compute pipeline that really compiled is in KK's compiled count
+        self.assertFalse(self.ok(game(extra=line, arch=a.replace("compiled 0", "compiled 1"))))
+        self.assertIn("compute prewarm requests 170", "\n".join(G.judge_game(game(extra=line))[1]))
 
     def test_no_launch_or_no_stats_fails(self):
         self.assertFalse(self.ok(game(launch="")))

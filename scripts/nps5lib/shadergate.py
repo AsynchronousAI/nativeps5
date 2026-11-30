@@ -13,7 +13,8 @@ prepare FAILS unless
   * "Prepare shaders: done" was reached, no "failed to compile" count > 0, and the last prepare-progress line is complete.
   (A progress counter that counts failures as done cannot hide them: the failed/skipped counters are read, not the X/X.)
 game FAILS on ANY shader, pipeline or compute compile before the launch line or during the run: precompile "compiled" > 0, the last
-  kk-archive stats "libraries" > 0 or pipelines "compiled" > 0, a "[kk-metallib]" miss, or a "Compute prewarm: N requested" with N > 0.
+  kk-archive stats "libraries" > 0 or pipelines "compiled" > 0, a "[kk-metallib]" miss, or a failed compute prewarm. ("Compute prewarm: N requested, N built" at launch is the list replay loading
+  from the archive; a compute pipeline that really compiles is counted in the kk-archive "compiled" number.)
   The only exceptions are lines of the per-title allowlist scripts/gates/allow/<ID>.tsv (kind<TAB>max<TAB>reason; reason required);
   the gate prints the allowlist entry count and allowed total on every run so it cannot grow silently."""
 import os, re, sys
@@ -147,10 +148,16 @@ def judge_game(text, allow=None):
     miss = int(ml.group(2)) if ml else 0
     if miss > cap("game_metallib_miss"):
         bad.append("%d metallib misses (compiled from MSL source, allowed %d)" % (miss, cap("game_metallib_miss")))
-    live_c = sum(int(m[0]) for m in COMPUTE.findall(text))
-    if live_c > cap("game_compute_built"):
-        bad.append("%d compute pipelines built in the run (Compute prewarm requested; allowed %d)" % (live_c, cap("game_compute_built")))
-    info.append("live compiles: shaders %d, libraries %d, pipelines %d, metallib misses %d, compute %d" % (sh, libs, comp, miss, live_c))
+    # "Compute prewarm: N requested, N built and published" at launch is the replay of the list's compute programs: on a prepared cache
+    # every one is a KosmicKrisp archive hit (KK counts compute pipelines in the same `[kk-archive] stats` line, compiled vs archive-hit).
+    # So the prewarm line is NOT a compile (v1.4.5 playtest: 170 requested/built at launch, KK compiled 0 then); a compute pipeline that
+    # really compiled shows up in the stats "compiled" count above. Only a prewarm FAILURE is a finding here.
+    reqs = COMPUTE.findall(text)
+    live_c = sum(int(m[0]) for m in reqs)
+    failed_c = sum(int(m[3]) for m in reqs)
+    if failed_c:
+        bad.append("compute prewarm: %d failed" % failed_c)
+    info.append("live compiles: shaders %d, libraries %d, pipelines %d (compute included), metallib misses %d; compute prewarm requests %d (archive loads, not compiles)" % (sh, libs, comp, miss, live_c))
     total = sum(v[0] for v in allow.values())
     info.append("ALLOWLIST: %d entries, %d allowed compiles in total%s" % (len(allow), total, "".join("\n    %s max %d: %s" % (k, v[0], v[1]) for k, v in sorted(allow.items()))))
     return not bad, ["PASS" if not bad else "FAIL"] + ["  " + i for i in info] + ["  FAIL: " + b for b in bad]
