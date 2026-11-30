@@ -317,6 +317,11 @@ class SpartaCronosProfileTests(unittest.TestCase):
             self.assertIn(k, d)
             self.assertIn(k, reg, k)
 
+    def test_sparta_cache_row_is_the_journal_cache(self):
+        # kind=none kept no cache between launches (every start recompiled); journal = stable per-player dir
+        p = game.Profile(os.path.join(game.REPO, "games", "PPSA28997"))
+        self.assertEqual((p.one("cache", "") or "").split(), ["kind=journal"])
+
     def test_sparta_pad_script_has_no_semicolon_in_comments(self):
         # a ';' inside a vpad comment made the pad parser reject the whole script (v1.4.4)
         for f in os.listdir(os.path.join(game.REPO, "games", "PPSA28997", "pad")):

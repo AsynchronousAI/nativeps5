@@ -68,10 +68,13 @@ runtime change is behind a profile or env switch, default off; [playbook](../../
 
 ## Shader cache
 
-No shipped pipeline list: nothing was recorded for a list on this title. A cold cache adds about 3.4 s of live compiles and about 500 skipped draws
+No shipped pipeline list yet (Unity loads its shaders at run time; there is no exporter). Instead the profile gives the title one stable
+cache folder per player (`cache kind=journal`, `<scratch>/cache/PPSA28997/kyty-player`): the driver cache, program cache and pipeline
+journal build while you play and are saved on the way out, so **the first launch compiles as before and later launches start warm**. Quit with
+the window's close button so the caches are written; delete the folder to start over. A cold cache adds about 3.4 s of live compiles and about 500 skipped draws
 in the first 30 s (pop-in, not frame spikes); a warm one waited 2,222 ms -> 45 ms on draws in the first seconds and pipeline creation fell from
 3.4 s to 0.15 s. Warm it by one run with a persistent cache folder (play the opening and the first level with the pad script), then
-score and ship only from the warm state. `nps5 cache prepare` has not been run on this title.
+score only from the warm state. `nps5 cache prepare` does not apply (no list).
 
 ## Known issues
 

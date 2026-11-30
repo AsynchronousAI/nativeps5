@@ -28,7 +28,8 @@ direct_mem_mib	13824
 # ---- Timing / run limits ----
 # a start reaches the intro in a few seconds, the splash needs the pad script, the first level is reached at about 19,000 presents
 run_secs	default=150	max=300
-cache	kind=none
+# no shipped list (Unity loads shaders at run time, no exporter yet): one stable per-player cache dir the title fills while it is played, so launch 2+ starts warm (README, Shader cache)
+cache	kind=journal
 
 # ---- Environment words (deltas over the preset; why: README.md, "What the profile needs and why") ----
 # The translator profile's env (profiles/engines/unity-ps5.json + profiles/PPSA28997.json) is baked into the launcher of the built .app (launch.env); `nps5 run` starts nps5-title directly, so the same words are rows here (like SAROS).
