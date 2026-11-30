@@ -43,3 +43,6 @@ python3 -I tests/test_keyguard.py
 python3 -I -m py_compile scripts/nps5lib/metalexpected.py tests/test_metal_expected.py
 python3 -I tests/test_metal_expected.py   # presence manifest games/<id>/metal-expected.tsv vs the Metal row lists (ship rows present, list rows listed, previous-release rows kept)
 python3 -I tests/test_indreg.py   # indcrash 2026-11-28: the rehearsal r8 in-game regression verdict + save fixture copy rules (synthetic)
+python3 -I -m py_compile scripts/nps5lib/shadergate.py scripts/nps5lib/padcheck.py tests/test_shadergate.py tests/test_shipped_lists.py
+python3 -I tests/test_shipped_lists.py   # every shipped games/*/pipelines.kyplst clean of dirty compute bytes (SAROS exempt until its fix lands; the exemption fails when it is clean)
+python3 -I tests/test_shadergate.py   # prepare gate + zero-live-compile game gate + allowlists + route-aware pad check (synthetic logs)
