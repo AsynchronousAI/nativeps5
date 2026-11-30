@@ -121,12 +121,22 @@ class Files(unittest.TestCase):
         with self.assertRaises(K.FormatError):
             K.read_sections(bytes(data))
 
+    # A repaired list lands only with its no-game-code proof (scripts/verify-pipeline-list.sh needs the game dump). Until then the title is
+    # pending here; the test fails once the shipped list is clean, so the entry is removed in the commit that lands it.
+    PENDING = {"PPSA07631": "repaired list (kyplst.py fix) waits for the SAROS dump to rerun the no-game-code proof"}
+
     def test_shipped_lists_derive_their_recorded_compute_keys(self):
-        # regression (v1.4.5): ASTRO's list had 70 compute entries whose padding made the loader derive a key no dispatch uses
-        for gid in ("PPSA21564",):
-            path = os.path.join(ROOT, "games", gid, "pipelines.kyplst")
-            if os.path.isfile(path):
-                self.assertEqual(K.check(path)["repaired"], 0, gid)
+        # regression (v1.4.5): ASTRO's list had 70 compute entries (SAROS 524) whose padding made the loader derive a key no dispatch uses
+        games = os.path.join(ROOT, "games")
+        for gid in sorted(os.listdir(games)):
+            path = os.path.join(games, gid, "pipelines.kyplst")
+            if not os.path.isfile(path):
+                continue
+            dirty = K.check(path)["repaired"]
+            if gid in self.PENDING:
+                self.assertNotEqual(dirty, 0, "%s is clean now: drop it from PENDING" % gid)
+            else:
+                self.assertEqual(dirty, 0, gid)
 
 
 if __name__ == "__main__":
