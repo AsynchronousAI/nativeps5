@@ -946,6 +946,100 @@ class T(unittest.TestCase):
         self.assertEqual(self.run_main(["prepare", "PPSA00001"], runner)[0], 0)
         self.assertEqual(len(calls), 1)
 
+    # ---- v1.4.5 livefix: final archive pass after a pass that compiled libraries from source, and `nps5 cache heal`
+    STATS = "[kk-archive] stats (sigterm): libraries %d (%d slow, 10 ms), pipelines archive-hit 5 (1 ms) compiled %d (%d slow, 9 ms), pending 0\n"
+
+    def livefix_runner(self, c, libs_per_pass, runs, new_msl_at=()):
+        """Fake runner: each game pass appends its tag + words to runs and writes a run log whose last stats line says libraries
+        libs_per_pass[i]; the builder turns every collected .metal into a .metallib."""
+        lcd = os.path.join(c.dir, "kk-libcache")
+        rd = os.path.join(self.env["NPS5_SCRATCH"], "runs", "PPSA00001", "cache-prepare")
+        def runner(cmd, env=None, capture=False):
+            if capture: return 0, "  shaders 1\n  permutations 2, pipelines 3\n"
+            if cmd[0] == "bash":
+                os.makedirs(lcd + "/lib", exist_ok=True)
+                for f in os.listdir(lcd + "/msl") if os.path.isdir(lcd + "/msl") else []:
+                    open(lcd + "/lib/" + f[:-6] + ".metallib", "w").write("m")
+                runs.append(("build", "")); return 0
+            tag = cmd[cmd.index("--tag") + 1]; i = len([r for r in runs if r[0] != "build"])
+            runs.append((tag, " ".join(cmd)))
+            os.makedirs(lcd + "/msl", exist_ok=True); open(lcd + "/msl/k%d.metal" % (i if i in new_msl_at else 0), "w").write("src")
+            if tag == "cache-prepare":
+                os.makedirs(rd, exist_ok=True)
+                n = libs_per_pass[i] if i < len(libs_per_pass) else 0
+                open(os.path.join(rd, "run.err"), "w").write(self.STATS % (n, n, n, n))
+            return 0
+        return runner
+
+    def test_prepare_final_archive_pass_after_pass_2_compiled_libraries(self):
+        c = self.ctx(); os.makedirs(c.dir); self.env["NPS5_KK_LIBCACHE_BUILD"] = os.path.abspath(__file__); runs = []
+        # pass 1 compiled 4 from source (fresh pass 2), pass 2 still 9 (generated kernels / new shaders), the final pass 0
+        rc, out, err = self.run_main(["prepare", "PPSA00001"], self.livefix_runner(c, [4, 9, 0], runs, new_msl_at=(0, 1)))
+        self.assertEqual(rc, 0, err)
+        tags = [r[0] for r in runs if r[0] != "build"]
+        self.assertEqual(tags, ["cache-prepare", "cache-prepare", "cache-prepare", "cache-warm-1", "cache-warm-2"])
+        final = [r[1] for r in runs if r[0] == "cache-prepare"][2]
+        self.assertIn("KYTY_PIPELINE_JOURNAL_FORCE=1", final); self.assertIn("KYTY_PIPELINE_LIST_PREPARE=1", final)
+        self.assertNotIn("KYTY_PIPELINE_JOURNAL_FORCE=1", [r[1] for r in runs if r[0] == "cache-prepare"][1])
+        i_final = [k for k, r in enumerate(runs) if r[0] == "cache-prepare"][2]
+        self.assertEqual(runs[i_final - 1][0], "build")                                  # metallibs first, then the archive pass
+        self.assertIn("final archive pass 1: the last pass compiled 9 libraries from source", out)
+        self.assertEqual(cache.read_kv(os.path.join(c.dir, "prepared.tsv"))["passes"], "3")
+
+    def test_prepare_final_pass_not_run_when_pass_2_was_clean_or_switched_off(self):
+        c = self.ctx(); os.makedirs(c.dir); self.env["NPS5_KK_LIBCACHE_BUILD"] = os.path.abspath(__file__); runs = []
+        self.assertEqual(self.run_main(["prepare", "PPSA00001", "--no-warm"], self.livefix_runner(c, [4, 0], runs))[0], 0)
+        self.assertEqual([r[0] for r in runs if r[0] != "build"], ["cache-prepare", "cache-prepare"])
+        runs.clear(); os.makedirs(c.dir, exist_ok=True); self.env["NPS5_PREPARE_FINAL_PASS"] = "0"     # the old prepare
+        self.assertEqual(self.run_main(["prepare", "PPSA00001", "--no-warm"], self.livefix_runner(c, [4, 9], runs))[0], 0)
+        self.assertEqual([r[0] for r in runs if r[0] != "build"], ["cache-prepare", "cache-prepare"])
+
+    def test_prepare_final_passes_are_capped(self):
+        c = self.ctx(); os.makedirs(c.dir); self.env["NPS5_KK_LIBCACHE_BUILD"] = os.path.abspath(__file__); runs = []
+        rc, out, _ = self.run_main(["prepare", "PPSA00001", "--no-warm"], self.livefix_runner(c, [4, 9, 3, 2, 1], runs))
+        self.assertEqual(rc, 0)
+        self.assertEqual(len([r for r in runs if r[0] == "cache-prepare"]), 2 + cache.FINAL_PASSES_MAX)
+        self.assertIn("still 2 libraries compiled from source", out)
+
+    def test_run_libraries_reads_the_last_stats_line(self):
+        d = tempfile.mkdtemp(dir=self.tmp)
+        self.assertIsNone(cache.run_libraries(d))
+        open(os.path.join(d, "run.err"), "w").write(self.STATS % (5, 5, 7, 7) + "x\n" + self.STATS % (8, 8, 10, 10))
+        self.assertEqual(cache.run_libraries(d), 8)
+        lcd = os.path.join(d, "lc"); os.makedirs(lcd + "/msl"); os.makedirs(lcd + "/lib")
+        for k in ("a", "b"): open(lcd + "/msl/%s.metal" % k, "w").write("s"); open(lcd + "/msl/%s.opts" % k, "w").write("o")
+        open(lcd + "/lib/a.metallib", "w").write("m")
+        self.assertEqual(cache.pending_lib_count(lcd), 1); self.assertEqual(cache.pending_lib_count(os.path.join(d, "none")), 0)
+
+    def test_heal_needs_a_prepared_cache_and_does_nothing_without_pending_shaders(self):
+        c = self.ctx(); self.env["NPS5_KK_LIBCACHE_BUILD"] = os.path.abspath(__file__); runs = []
+        rc, _, err = self.run_main(["heal", "PPSA00001"], self.livefix_runner(c, [], runs))
+        self.assertEqual(rc, 1); self.assertIn("heal needs a prepared cache", err); self.assertEqual(runs, [])
+        self.assertEqual(self.run_main(["prepare", "PPSA00001", "--no-warm"], self.livefix_runner(c, [4, 0], runs))[0], 0)
+        runs.clear()
+        rc, out, _ = self.run_main(["heal", "PPSA00001"], self.livefix_runner(c, [], runs))
+        self.assertEqual(rc, 0); self.assertIn("nothing to heal", out); self.assertEqual(runs, [])
+
+    def test_heal_builds_metallibs_then_rebuilds_the_archive_with_the_journal(self):
+        c = self.ctx(); self.env["NPS5_KK_LIBCACHE_BUILD"] = os.path.abspath(__file__); runs = []
+        self.assertEqual(self.run_main(["prepare", "PPSA00001", "--no-warm"], self.livefix_runner(c, [4, 0], runs))[0], 0)
+        lcd = os.path.join(c.dir, "kk-libcache")
+        open(lcd + "/msl/played.metal", "w").write("src")                        # a session compiled this from source
+        runs.clear()
+        rc, out, err = self.run_main(["heal", "PPSA00001", "--dry-run"], self.livefix_runner(c, [0], runs))
+        self.assertEqual(rc, 0, err); self.assertEqual(runs, []); self.assertIn("1 collected shaders without a metallib", out)
+        rc, out, err = self.run_main(["heal", "PPSA00001"], self.livefix_runner(c, [0], runs))
+        self.assertEqual(rc, 0, err)
+        self.assertEqual([r[0] for r in runs], ["build", "cache-prepare"])
+        w = runs[1][1]
+        for word in ("KYTY_PIPELINE_JOURNAL_FORCE=1", "KYTY_PIPELINE_LIST_PREPARE=1", "KK_LIBCACHE_DIR=%s" % lcd, "KYTY_PIPELINE_JOURNAL_PATH="):
+            self.assertIn(word, w)
+        self.assertTrue(os.path.isfile(lcd + "/lib/played.metallib"))
+        self.assertIn("libraries from source 0", out)
+        runs.clear(); open(lcd + "/msl/played2.metal", "w").write("src")              # the first archive pass still compiled 3: one more
+        self.assertEqual(self.run_main(["heal", "PPSA00001"], self.livefix_runner(c, [3, 0], runs))[0], 0)
+        self.assertEqual([r[0] for r in runs], ["build", "cache-prepare", "build", "cache-prepare"])
+
     def test_prepare_failure_stays_unprepared(self):
         def runner(cmd, env=None, capture=False):
             return (0, "") if capture else 3

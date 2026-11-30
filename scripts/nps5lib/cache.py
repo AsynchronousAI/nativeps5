@@ -15,6 +15,9 @@
   nps5 cache metal   <id> [--dry-run] [--reproduce]                   (re)generate our Metal kernels for the listed verified keys from this
                                                                       cache's programs.bin (prepare does it between its passes; metal.py);
                                                                       --reproduce: every row of every GPU class, prints the record line
+  nps5 cache heal    <id> [--secs N] [--dry-run]                      after play: metallibs for the shaders KK compiled from source,
+                                                                      then one prepare-mode pass over the list + the player's journal so
+                                                                      the archive holds those pipelines (the next start compiles nothing)
   nps5 cache check   <id> [--scene NAME ...] [--secs N] [--dry-run]   first-visit runs on a clone of the prepared cache: live compiles, stalls
   nps5 cache status  <id>                                              fresh | partial | prepared | stale (exit 0 only when prepared)
 
@@ -898,6 +901,82 @@ class ProgressTail(threading.Thread):
         self.stop.set()
 
 
+def metallib_store(ctx):
+    """The content-addressed metallib store next to the cache root (NPS5_METALLIB_STORE= empty turns it off, a path moves it)."""
+    return ctx.environ["NPS5_METALLIB_STORE"] if "NPS5_METALLIB_STORE" in ctx.environ else ctx.root + ".metallib-store"
+
+
+def pending_lib_count(lcdir):
+    """KK's library cache: collected MSL keys (<lcdir>/msl/<key>.metal) without <lcdir>/lib/<key>.metallib = what KK compiles from
+    source at every start until the builder has run."""
+    try:
+        have = {f[:-9] for f in os.listdir(os.path.join(lcdir, "lib")) if f.endswith(".metallib")}
+    except OSError:
+        have = set()
+    try:
+        return len([f for f in os.listdir(os.path.join(lcdir, "msl")) if f.endswith(".metal") and f[:-6] not in have])
+    except OSError:
+        return 0
+
+
+def build_libcache(ctx, lcdir, runner, label="prepare: "):
+    """Build the collected MSL of KK's library cache into metallibs ($NPS5_KK_LIBCACHE_BUILD); -> number of metallibs now present."""
+    lc = libcache_builder(ctx)
+    if lc and os.path.isdir(os.path.join(lcdir, "msl")):
+        benv = dict(ctx.environ, NPS5_METALLIB_STORE=metallib_store(ctx))
+        if runner(["bash", lc, lcdir, str(compile_jobs(ctx.environ))], env=benv) != 0:
+            print("%swarning: %s failed; the library cache is not (fully) built (pipelines are still prepared)" % (label, lc))
+    try:
+        return len([f for f in os.listdir(os.path.join(lcdir, "lib")) if f.endswith(".metallib")])
+    except OSError:
+        return 0
+
+
+FINAL_PASSES_MAX = 2
+JOURNAL_FORCE = ("KYTY_PIPELINE_JOURNAL_FORCE", "1")   # the archive pass rebuilds the player's journal records too, known or not
+
+
+def final_pass_enabled(environ):
+    """NPS5_PREPARE_FINAL_PASS: on unless set to 0 (v1.4.5 livefix; =0 is the old prepare: pass 2 is the last pass)."""
+    return (environ.get("NPS5_PREPARE_FINAL_PASS") or "1") != "0"
+
+
+def run_libraries(rd):
+    """Libraries KK compiled from source in the run of folder rd (its last `[kk-archive] stats` line), None without a stats line."""
+    return parse_check(run_logs(rd), [])["libraries"]
+
+
+def final_passes(rd, cmd, one_pass, build_libs, label, max_passes=FINAL_PASSES_MAX):
+    """While the last pass in rd compiled libraries from source (KK `libraries N`, N > 0): build their metallibs, then one more
+    prepare-mode pass of `cmd` (+ KYTY_PIPELINE_JOURNAL_FORCE=1) so the archive holds those pipelines built from the metallibs.
+    At most max_passes. -> (rc, passes run). The library build is the caller's (build_libs)."""
+    n, rc = 0, 0
+    while n < max_passes:
+        libs = run_libraries(rd)
+        if not libs:
+            break
+        build_libs()
+        n += 1
+        print("prepare: %s %d: the last pass compiled %d libraries from source; their metallibs are built, the archive is rebuilt with them" % (
+            label, n, libs), flush=True)
+        rc = one_pass("%s %d" % (label, n), cmd + ["--env", "%s=%s" % JOURNAL_FORCE])
+        if rc != 0:
+            return rc, n
+    left = run_libraries(rd) if n else None
+    if left:
+        print("prepare: warning: %s: still %d libraries compiled from source after %d pass(es); later starts compile them" % (label, left, n), flush=True)
+    return rc, n
+
+
+def override_pass_words(ctx):
+    """The words of a prepare pass that builds our generated Metal kernels / pairs synchronously (pass 2, the final pass, heal)."""
+    odir = os.path.join(ctx.dir, metalmod.OUT_NAME)
+    mw = [("KK_MSL_OVERRIDE_DIR", odir), ("KK_MSL_OVERRIDE_ASYNC", "0")]
+    if metalmod.canon_enabled(ctx.environ):
+        mw.append(("KK_MSL_CANON_KEY", "1"))
+    return mw + metalmod.mesh_words(odir)
+
+
 def cmd_prepare(ctx, o, runner):
     app0 = app0_of(ctx, o["dry"])
     if not os.path.isfile(ctx.list_path):
@@ -956,32 +1035,17 @@ def cmd_prepare(ctx, o, runner):
 
     def pending_libs():
         """Collected MSL keys without a metallib yet = what the builder will compile."""
-        try:
-            have = {f[:-9] for f in os.listdir(os.path.join(lcdir, "lib")) if f.endswith(".metallib")}
-        except OSError:
-            have = set()
-        try:
-            return len([f for f in os.listdir(os.path.join(lcdir, "msl")) if f.endswith(".metal") and f[:-6] not in have])
-        except OSError:
-            return 0
+        return pending_lib_count(lcdir)
 
     def build_libs():
         """KK's library cache: build the collected MSL into metallibs; returns the number of metallibs now present."""
-        lc = libcache_builder(ctx)
-        if lc and os.path.isdir(os.path.join(lcdir, "msl")):
-            if runner(["bash", lc, lcdir, str(compile_jobs(ctx.environ))], env=benv) != 0:
-                print("prepare: warning: %s failed; the library cache is not (fully) built (pipelines are still prepared)" % lc)
-        try:
-            return len([f for f in os.listdir(os.path.join(lcdir, "lib")) if f.endswith(".metallib")])
-        except OSError:
-            return 0
+        return build_libcache(ctx, lcdir, runner)
 
     # prepfast: a content-addressed metallib store next to the cache root (key = hash of MSL + KK build + macOS build + GPU, so a hit
     # is always valid). Pass 1 starts with every stored metallib linked into kk-libcache/lib: shaders seen before are LOADED instead of
     # compiled from source (a re-prepare after the list grew, or a second cache dir of the same stack, compiles only the new keys), and
     # the builder clones what it builds back into the store. NPS5_METALLIB_STORE= (empty) turns it off, a path moves it.
-    store = ctx.environ["NPS5_METALLIB_STORE"] if "NPS5_METALLIB_STORE" in ctx.environ else ctx.root + ".metallib-store"
-    benv = dict(ctx.environ, NPS5_METALLIB_STORE=store)
+    store = metallib_store(ctx)
 
     def seed_libs():
         n = 0
@@ -1059,10 +1123,7 @@ def cmd_prepare(ctx, o, runner):
         if mst and mst.get("written"):
             # pass 2 compiles every generated kernel once, synchronously, under the progress card; KK collects its MSL, so the
             # library build below makes its metallib and normal starts only load it (asynchronously)
-            mw = [("KK_MSL_OVERRIDE_DIR", os.path.join(ctx.dir, metalmod.OUT_NAME)), ("KK_MSL_OVERRIDE_ASYNC", "0")]
-            if metalmod.canon_enabled(ctx.environ):
-                mw.append(("KK_MSL_CANON_KEY", "1"))
-            mw += metalmod.mesh_words(os.path.join(ctx.dir, metalmod.OUT_NAME))
+            mw = override_pass_words(ctx)
             cmd2 = run_cmd(ctx.tid, "cache-prepare", None, o["secs"] or PREPARE_SECS, words + mw + cwords)
         elif cwords:
             cmd2 = run_cmd(ctx.tid, "cache-prepare", None, o["secs"] or PREPARE_SECS, words + cwords)
@@ -1075,8 +1136,18 @@ def cmd_prepare(ctx, o, runner):
                 if mst.get("gfx_written"):
                     mst["gfx_active"], mst["gfx_failed"] = metalmod.gfx_override_counts(run_logs(rd))
                     print("prepare: Metal graphics: %d pairs compiled, %d failed to compile (KosmicKrisp's own pair is kept for those)" % (mst["gfx_active"], mst["gfx_failed"]))
+            # v1.4.5 livefix: pass 2 compiles from source whatever pass 1 could not collect (the generated Metal kernels / pairs, shaders
+            # new to this pass) and archives those pipelines with the SOURCE library; build_libs above then turns them into metallibs,
+            # and a pipeline archived from a source library never hits once its shader loads from a metallib (KK). Every later start
+            # compiled those pipelines again (v145 gate: pass 2 `libraries 9`, pending 6; warm start 1 compiled 33). The final archive
+            # pass rebuilds them from the metallibs so the archive holds what every start asks for. NPS5_PREPARE_FINAL_PASS=0: off.
+            if rc == 0 and final_pass_enabled(ctx.environ):
+                rc, nfinal = final_passes(rd, cmd2, one_pass, build_libs, "final archive pass")
+                passes += nfinal
+                if nfinal:
+                    nlib = build_libs()
     warm = 0
-    if rc == 0 and (passes == 2 or keep1) and not o.get("nowarm"):
+    if rc == 0 and (passes >= 2 or keep1) and not o.get("nowarm"):
         warm = warm_starts(ctx, app0, o, runner, build_libs)
     if rc == 0:
         import cachezip  # APFS compression of the finished cache; on by default, NPS5_CACHE_COMPRESS=0 disables
@@ -1100,6 +1171,57 @@ def cmd_prepare(ctx, o, runner):
         print("prepare: ERROR: component mismatch: %s" % mst["mismatch"])
         print("prepare: the cache works (KosmicKrisp's own shaders replace the skipped ones); exit code 3 = components differ from the release")
         return 3
+    return 0 if rc == 0 else 1
+
+
+def cmd_heal(ctx, o, runner):
+    """nps5 cache heal <id>: after a session that met pipelines the prepare did not build (KK `libraries N` / `compiled M` > 0 in
+    play). KK collected their MSL and archived the pipelines at close, but with libraries compiled from SOURCE: with no metallib every
+    start compiles those libraries again, and once the metallibs exist the archived pipelines no longer hit. heal = build the metallibs
+    of the collected MSL, then one prepare-mode pass (no window game start, the progress card only) that replays the list AND the
+    player's journal (KYTY_PIPELINE_JOURNAL_FORCE=1: known records too) so the archive holds them built from the metallibs; a second
+    pass only if the first still compiled libraries from source. Needs a prepared cache; nothing pending = nothing run (exit 0)."""
+    state = status(ctx)[0]
+    if state != "prepared":
+        raise CacheError("heal needs a prepared cache (state %s): run `nps5 cache prepare %s`" % (state, ctx.tid))
+    lcdir = os.path.join(ctx.dir, "kk-libcache")
+    n = pending_lib_count(lcdir)
+    if n == 0:
+        print("heal: nothing to heal: every shader KK collected has a metallib")
+        return 0
+    app0 = app0_of(ctx, o["dry"])
+    words = cache_env(ctx.tid, ctx.dir, ctx.metal, environ=ctx.environ) + prepare_words(ctx, app0)
+    odir = os.path.join(ctx.dir, metalmod.OUT_NAME)
+    if os.path.isdir(odir) and any(f.endswith(".metal") for f in os.listdir(odir)):
+        words += override_pass_words(ctx)
+    # tag cache-prepare: a prepare-mode pass (run.py is_prepare_run: the prepare's time ceiling); the earlier pass folder becomes .prev-*
+    cmd = run_cmd(ctx.tid, "cache-prepare", None, o["secs"] or PREPARE_SECS, words)
+    if o["dry"]:
+        print("[dry-run] %d collected shaders without a metallib in %s\n  would build them, then:\n  %s" % (
+            n, lcdir, " ".join(shlex.quote(c) for c in cmd + ["--env", "%s=%s" % JOURNAL_FORCE])))
+        return 0
+    rd = os.path.join(ctx.scratch, "runs", ctx.tid, "cache-prepare")
+
+    def one_pass(label, c):
+        print("heal: %s: rebuilding the archive from the metallibs; a window with the progress card is open, the game does not start" % label, flush=True)
+        return _call(c, ctx, runner)
+
+    def build_libs():
+        return build_libcache(ctx, lcdir, runner, label="heal: ")
+
+    print("heal: %d shaders KK compiled from source have no metallib yet: building them (no window)" % n, flush=True)
+    build_libs()
+    rc = one_pass("archive pass 1", cmd + ["--env", "%s=%s" % JOURNAL_FORCE])
+    passes = 1
+    if rc == 0:
+        rc, extra = final_passes(rd, cmd, one_pass, build_libs, "archive pass", max_passes=FINAL_PASSES_MAX - 1)
+        passes += extra
+    left = pending_lib_count(lcdir)
+    if left:
+        build_libs()
+    res = parse_check(run_logs(rd), [])
+    print("heal: rc=%s, %d pass(es); last pass: libraries from source %s, pipelines compiled %s; %d shaders without a metallib left" % (
+        rc, passes, res["libraries"], res["compiled"], pending_lib_count(lcdir)))
     return 0 if rc == 0 else 1
 
 
@@ -1799,13 +1921,13 @@ def parse(argv):
             pos.append(a)
         i += 1
     if len(pos) != 2:
-        raise CacheError("usage: nps5 cache record|merge|share|verify-list|prepare|metal|check|status <id> [options]; see --help", 2)
+        raise CacheError("usage: nps5 cache record|merge|share|verify-list|prepare|heal|metal|check|status <id> [options]; see --help", 2)
     if o["secs"] is not None and not re.fullmatch(r"\d+", o["secs"]):
         raise CacheError("--secs must be a number", 2)
     return pos[0], pos[1], o
 
 
-CMDS = {"metal": cmd_metal, "record": cmd_record, "merge": cmd_merge, "share": cmd_share, "verify-list": cmd_verify_list, "prepare": cmd_prepare, "check": cmd_check, "status": cmd_status}
+CMDS = {"heal": cmd_heal, "metal": cmd_metal, "record": cmd_record, "merge": cmd_merge, "share": cmd_share, "verify-list": cmd_verify_list, "prepare": cmd_prepare, "check": cmd_check, "status": cmd_status}
 
 
 def main(argv, environ=None, runner=default_runner, ctx=None):
