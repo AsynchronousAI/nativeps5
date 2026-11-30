@@ -355,6 +355,28 @@ def restore_playerkeep(dirpath, pkeep):
     os.rmdir(pkeep)
 
 
+JOURNAL_SAVE_DIR = "journals"
+
+
+def save_journals(ctx, stamp=None):
+    """Before a prepare wipes the cache dir: copy the player's journals (<id>.pipelines.journal / <id>.shaders.journal = every pipeline
+    and shader the sessions met, the harvest input of `nps5 cache merge --from`) to <cache root>/journals/<stamp>-<dir name>/. A prepare
+    never deletes these (v1.4.5: a fresh prepare wiped the journal of a USER playtest before it was harvested). Only non-empty journals
+    are kept (a non-empty pipeline journal; the shader journal with it when present); NPS5_PREPARE_SAVE_JOURNALS=0 turns it off. -> the folder written, or None."""
+    if (ctx.environ.get("NPS5_PREPARE_SAVE_JOURNALS") or "1") == "0" or not os.path.isdir(ctx.dir):
+        return None
+    pj = os.path.join(ctx.dir, ctx.tid + ".pipelines.journal")
+    if not (os.path.isfile(pj) and os.path.getsize(pj) > 0):
+        return None
+    names = [f for f in (ctx.tid + ".pipelines.journal", ctx.tid + ".shaders.journal") if os.path.isfile(os.path.join(ctx.dir, f))]
+    out = os.path.join(ctx.root, JOURNAL_SAVE_DIR, "%s-%s" % (stamp or time.strftime("%Y%m%d-%H%M%S"), os.path.basename(ctx.dir)))
+    os.makedirs(out, exist_ok=True)
+    for f in names:
+        shutil.copyfile(os.path.join(ctx.dir, f), os.path.join(out, f))
+    print("prepare: the journals of earlier sessions are kept in %s (harvest: nps5 cache merge %s --from <that dir>)" % (out, ctx.tid), flush=True)
+    return out
+
+
 def rmtree_inside(path, root):
     if not inside(path, root):
         raise CacheError("refusing to delete %s: not inside %s" % (path, root))
@@ -1022,6 +1044,7 @@ def cmd_prepare(ctx, o, runner):
             for f in os.listdir(ctx.dir):
                 if f.endswith(".journal") or f.endswith(".codestore"):
                     os.replace(os.path.join(ctx.dir, f), os.path.join(pkeep, f))
+        save_journals(ctx)
         rmtree_inside(ctx.dir, ctx.root); os.makedirs(ctx.dir)
         restore_playerkeep(ctx.dir, pkeep)
         if os.path.isdir(keep):

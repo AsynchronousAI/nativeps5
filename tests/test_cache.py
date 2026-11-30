@@ -1040,6 +1040,25 @@ class T(unittest.TestCase):
         self.assertEqual(self.run_main(["heal", "PPSA00001"], self.livefix_runner(c, [3, 0], runs))[0], 0)
         self.assertEqual([r[0] for r in runs], ["build", "cache-prepare", "build", "cache-prepare"])
 
+    def test_prepare_keeps_the_players_journals_before_the_wipe(self):
+        c = self.ctx(); os.makedirs(c.dir); self.env["NPS5_KK_LIBCACHE_BUILD"] = os.path.abspath(__file__); runs = []
+        open(os.path.join(c.dir, "PPSA00001.pipelines.journal"), "w").write("played")
+        open(os.path.join(c.dir, "PPSA00001.shaders.journal"), "w").write("s")
+        rc, out, _ = self.run_main(["prepare", "PPSA00001", "--no-warm"], self.livefix_runner(c, [4, 0], runs))
+        self.assertEqual(rc, 0)
+        kept = os.path.join(c.root, cache.JOURNAL_SAVE_DIR)
+        (d,) = os.listdir(kept)
+        self.assertEqual(open(os.path.join(kept, d, "PPSA00001.pipelines.journal")).read(), "played")
+        self.assertTrue(os.path.isfile(os.path.join(kept, d, "PPSA00001.shaders.journal")))
+        self.assertIn("journals of earlier sessions are kept", out)
+        self.assertIn(os.path.join(kept, d), cache.recordings(c, [os.path.join(kept, d)]))       # merge --from takes it as is
+        self.assertFalse(os.path.exists(os.path.join(c.dir, "PPSA00001.pipelines.journal")))    # the cache dir itself is fresh
+        # nothing played (empty or no journal): nothing kept; the switch off: nothing kept
+        self.assertIsNone(cache.save_journals(self.ctx()))
+        open(os.path.join(c.dir, "PPSA00001.pipelines.journal"), "w").write("x")
+        self.env["NPS5_PREPARE_SAVE_JOURNALS"] = "0"
+        self.assertIsNone(cache.save_journals(self.ctx()))
+
     def test_prepare_failure_stays_unprepared(self):
         def runner(cmd, env=None, capture=False):
             return (0, "") if capture else 3
