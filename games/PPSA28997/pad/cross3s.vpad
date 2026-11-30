@@ -1,4 +1,4 @@
-# Sons of Sparta route: Cross taps (250 ms) at 8, 11, 14 and 17 s, then every 3 s from 30 s. The first presses skip the splash (the natural splash holds until a press); later ones confirm the menu and the save slot and act in the first level.
+# Sons of Sparta route: Cross taps (250 ms) at 8, 11, 14 and 17 s, then every 3 s from 30 s. The first presses skip the splash (the natural splash holds until a press). Later ones confirm the menu and the save slot and act in the first level.
 # Clock = ms since the first pad update. Input timings only.
 8000:+cross
 8250:-cross
