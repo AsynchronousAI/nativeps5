@@ -127,7 +127,9 @@ class Allowlists(unittest.TestCase):
         files = glob.glob(os.path.join(G.ALLOW_DIR, "*.tsv"))
         self.assertTrue(files)
         for f in files:
-            self.assertTrue(G.read_allow(f), f)
+            # a file without rows is the goal state (zero allowed compiles); what it holds must parse, each row with its reason
+            self.assertIsInstance(G.read_allow(f), dict, f)
+        self.assertEqual(G.read_allow(os.path.join(G.ALLOW_DIR, "PPSA21564.tsv")), {})   # 2026-11-30: ASTRO needs no exception
 
     def test_row_without_reason_or_unknown_kind_is_refused(self):
         with tempfile.TemporaryDirectory() as d:

@@ -347,6 +347,34 @@ class AstroProfileTests(unittest.TestCase):
         self.assertEqual(d["NPS5_QOS_GPU"], "rt")
 
 
+class AstroListTwinsTests(unittest.TestCase):
+    """lcdiag (2026-11-30): KYTY_PIPELINE_LIST_TWINS=1 is an ASTRO BOT kyty profile word (the list replay also builds each list
+    pipeline's other mip-statistics form, so it does not compile in play). Game-specific until validated on another title:
+    no other profile carries it."""
+    WORD = "KYTY_PIPELINE_LIST_TWINS"
+
+    def compose(self, tid, **kw):
+        p = game.Profile(os.path.join(game.REPO, "games", tid))
+        return {k: v for k, v, _ in game.compose_env(p, **kw)}
+
+    def test_astro_kyty_env_carries_the_word(self):
+        self.assertEqual(self.compose("PPSA21564", gpu="kyty")[self.WORD], "1")
+
+    def test_astro_anyps5_does_not(self):
+        self.assertNotIn(self.WORD, self.compose("PPSA21564", gpu="anyps5"))
+
+    def test_other_titles_do_not(self):
+        for tid in sorted(os.listdir(os.path.join(game.REPO, "games"))):
+            if tid == "PPSA21564" or not os.path.isfile(os.path.join(game.REPO, "games", tid, "game.tsv")):
+                continue
+            for gpu in ("kyty", "anyps5"):
+                try:
+                    env = self.compose(tid, gpu=gpu)
+                except Exception:   # a title whose profile does not compose for that back end carries nothing either
+                    continue
+                self.assertNotIn(self.WORD, env, "%s %s" % (tid, gpu))
+
+
 class AstroIndirectMeshTests(unittest.TestCase):
     """c2exec (D120): KYTY_NATIVE_INDIRECT_MESH=1 is an ASTRO BOT kyty profile word. 0 and "empty" change the Kyty codegen fingerprint
     (cold pipeline cache), so no profile may carry them; an empty value (--env KYTY_NATIVE_INDIRECT_MESH=) is the off switch."""

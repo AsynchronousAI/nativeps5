@@ -1646,6 +1646,7 @@ KYTY_PIPELINE_LIST_EXE	nativeps5		scripts/nps5lib/cache.py
 KYTY_PIPELINE_LIST_PREPARE	kyty		src/graphics/host_gpu/renderer/pipeline/pipelineCache.cpp
 KYTY_PIPELINE_LIST_PREPARE	nativeps5		scripts/nps5lib/cache.py
 KYTY_PIPELINE_LIST_PREPARE_CARD	kyty	0 = a prepare-only start shows no loading card	src/graphics/host_gpu/renderer/pipeline/pipelineCache.cpp
+KYTY_PIPELINE_LIST_TWINS	kyty	1 = the list replay also builds each list pipeline in its other mip-statistics form (instrumented <-> plain pixel module) unless the list holds it; default off; ASTRO BOT profile 1	src/graphics/host_gpu/renderer/pipeline/pipelineCache.cpp
 KYTY_PIPELINE_MEMO	kyty		src/graphics/host_gpu/renderer/pipeline/pipelineCache.cpp
 KYTY_PIPELINE_PREFETCH	kyty		src/graphics/host_gpu/renderer/pipeline/pipelineCache.cpp
 KYTY_PIPELINE_PREFETCH	nativeps5		titles/kyty-preset.env

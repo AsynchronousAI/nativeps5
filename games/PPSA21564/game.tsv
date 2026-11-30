@@ -166,6 +166,7 @@ env	KYTY_DEPTH_GROW_RECREATE=1	gpu=kyty	a depth target narrower than the request
 env	KYTY_GBCOPY_REMAP=auto	gpu=kyty	the G-buffer copy the decals read takes the scaled render size (Upscaling 720p/900p, Render scale 540p) instead of the native level size: no yellow/red tint or stripes on wet Astro
 env	KYTY_FAULT_HOST_READBACK=1	gpu=kyty	a write fault on GPU bytes whose writers completed copies them on the host instead of waiting for the GPU backlog (fewer CPU stalls; no frame-rate gain measured)
 env	KYTY_PIPELINE_TAKE_TIMEOUT_MS=8000	gpu=kyty	a draw waits at most 8 s for a pipeline build that never returns, then is skipped until it does (freeze seen once, 2026-11-22)
+env	KYTY_PIPELINE_LIST_TWINS=1	gpu=kyty	the list replay (prepare and launch phase) also builds each list pipeline in its other mip-statistics form (instrumented <-> plain pixel module): a draw picks the form from its bound images, so the form the list did not record compiled in play (hoover_beach: 32 pipelines every launch); needs a Kyty with the switch (938e8952f), older builds ignore it
 env	KYTY_CLOSE_SAVE_TIMEOUT_MS=5000	gpu=kyty	closing the window exits within 5 s even if the pipeline cache save is stuck
 env	KYTY_FLIGHTREC_ALLTHREADS=1	gpu=kyty	flight-recorder dumps (only when KYTY_FLIGHTREC is on) backtrace every thread
 # v1.4 default (README "Options on by default"; off: `--env NPS5_QOS_GPU=off`)

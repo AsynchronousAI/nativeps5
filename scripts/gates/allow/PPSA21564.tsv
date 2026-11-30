@@ -1,3 +1,5 @@
 # live-compile allowlist for the zero-live-compile release gate (scripts/nps5lib/shadergate.py game). kind<TAB>max<TAB>reason; every row needs a reason.
 # The gate prints this list and the total on every run. Remove a row when its cause is fixed; never raise a number without the USER.
-game_pipelines_compiled	17	the 17 list pipelines 'with modules not published' at every replay (prepare, heal, launch): their stage modules never publish, so they are never prebuilt; on hoover_beach they are mostly mesh+fragment pipelines (v145lf_l1 2026-11-30: exactly 17 compiled live, KK pair keys in its log). Remove once the list holds publishable permutations for them (re-record from a cold programs cache + harvest)
+# 2026-11-30: the game_pipelines_compiled 17 row is gone. The live pipelines were not the 17 "modules not published" list records but the
+# other mip-statistics form of recorded pipelines (work/research/astro-kk-livecompile-2026-11-30.md); KYTY_PIPELINE_LIST_TWINS=1 prebuilds them
+# (v145tw_hb60: 0 libraries, 0 pipelines after a fresh prepare). No row: zero live compiles is the gate.
