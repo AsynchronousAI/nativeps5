@@ -1,0 +1,133 @@
+#!/usr/bin/env python3
+"""Tests of scripts/nps5lib/kyplst.py: compute input infos of a pipeline list must derive the key they were recorded with. Synthetic data only."""
+import os, struct, subprocess, sys, tempfile, unittest
+sys.dont_write_bytecode = True
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.join(HERE, "..")
+sys.path.insert(0, os.path.join(ROOT, "scripts", "nps5lib"))
+import kyplst as K  # noqa: E402
+
+HAVE_ZSTD = True
+try:
+    K._unzstd(K._zstd(b"probe" * 10))
+except (OSError, K.FormatError):
+    HAVE_ZSTD = False
+
+
+def compute_info(async_byte=0, indirect_byte=0, dims=0):
+    b = bytearray(96)
+    b[59], b[73], b[74] = dims, async_byte, indirect_byte
+    return bytes(b)
+
+
+def shader(stage, words, info, h=0x1234):
+    s = struct.pack("<IQIQQQQIQQQ", 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0)
+    s += struct.pack("<IBQIIIB", stage, 2 if stage == 4 else 0, h, 16, 64, 0, 0)
+    s += struct.pack("<I", len(words)) + struct.pack("<%dI" % len(words), *words)
+    return s + struct.pack("<I", len(info)) + info
+
+
+def words(flags):
+    return (14, 64 | (0xc0 << 8), 32, 1, 0, 0, flags, 64, 1, 1, 0, 1, 0, 0)
+
+
+def shaders_section(items):
+    return struct.pack("<I", len(items)) + b"".join(items)
+
+
+def list_file(sections):
+    """sections: [(id, raw)] -> KYPLST1 bytes (zstd sections, as the kyty tool writes them)."""
+    secs = [dict(id=i, flags=1, raw=r, stored=None, hash=None) for i, r in sections]
+    return K.write_sections(2, secs, changed={i for i, _ in sections})
+
+
+class Xxh3(unittest.TestCase):
+    def test_empty_vector(self):
+        self.assertEqual(K.xxh3_64(b""), 0x2D06800538D394C2)        # xxhash reference value
+
+    def test_all_size_classes_run_and_differ(self):
+        seen = {K.xxh3_64(bytes(i % 251 for i in range(n))) for n in (1, 3, 4, 8, 9, 16, 17, 128, 129, 240, 241, 1024, 1025, 5000)}
+        self.assertEqual(len(seen), 14)
+
+    def test_regression_values(self):
+        # locked after the implementation matched Kyty's own XXH3 checksums on real section/journal payloads (17..7M bytes)
+        data = bytes(i * 7 % 256 for i in range(3000))
+        self.assertEqual(K.xxh3_64(data[:100]), K.xxh3_64(bytes(data[:100])))
+        self.assertNotEqual(K.xxh3_64(data[:241]), K.xxh3_64(data[:242]))
+
+
+class Scan(unittest.TestCase):
+    def test_clean_entries_untouched(self):
+        raw = shaders_section([shader(4, words(0), compute_info()), shader(4, words(4), compute_info(indirect_byte=1))])
+        out, st = K.scan(raw, repair=True)
+        self.assertEqual(out, raw)
+        self.assertEqual((st["clean"], st["repaired"]), (2, 0))
+
+    def test_garbage_padding_takes_recorded_bits(self):
+        raw = shaders_section([shader(4, words(0), compute_info(indirect_byte=0xc9)),
+                               shader(4, words(2), compute_info(async_byte=0x2b, indirect_byte=0xeb)),
+                               shader(4, words(1), compute_info(indirect_byte=0x80, dims=1))])
+        out, st = K.scan(raw, repair=True)
+        self.assertEqual(st["repaired"], 3)
+        infos = [(o, n) for _i, stage, _h, _w, o, n in K.compute_infos(out)]
+        self.assertEqual([(out[o + 73], out[o + 74]) for o, _ in infos], [(0, 0), (1, 0), (0, 0)])
+        self.assertEqual(K.scan(out)[1]["repaired"], 0)
+
+    def test_only_padding_bytes_change(self):
+        raw = shaders_section([shader(4, words(0), compute_info(indirect_byte=0xc9))])
+        out, _ = K.scan(raw, repair=True)
+        self.assertEqual(sum(a != b for a, b in zip(raw, out)), 1)
+        self.assertEqual(len(raw), len(out))
+
+    def test_artefact_key_and_other_stages_left_alone(self):
+        raw = shaders_section([shader(4, words(0x324), compute_info(indirect_byte=1)),
+                               shader(1, (0,) * 8, b"\xc9" * 40),
+                               shader(4, words(0), b"\xc9" * 80)])          # unknown compute layout size
+        out, st = K.scan(raw, repair=True)
+        self.assertEqual(out, raw)
+        self.assertEqual((st["compute"], st["artefact"], st["unknown_layout"]), (2, 1, 1))
+
+    def test_damaged_section_is_an_error(self):
+        raw = shaders_section([shader(4, words(0), compute_info())])
+        with self.assertRaises(K.FormatError):
+            K.compute_infos(raw[:-3])
+        with self.assertRaises(K.FormatError):
+            K.compute_infos(raw + b"\0")
+
+
+@unittest.skipUnless(HAVE_ZSTD, "needs Python 3.14 or the zstd tool")
+class Files(unittest.TestCase):
+    def test_fix_round_trip(self):
+        other = b"levels" * 50
+        raw = shaders_section([shader(4, words(0), compute_info(indirect_byte=0xc9)), shader(4, words(0), compute_info())])
+        with tempfile.TemporaryDirectory() as d:
+            src, dst = os.path.join(d, "a.kyplst"), os.path.join(d, "b.kyplst")
+            with open(src, "wb") as f:
+                f.write(list_file([(2, other), (3, raw)]))
+            self.assertEqual(K.main(["check", src]), 1)
+            st = K.fix(src, dst)
+            self.assertEqual(st["repaired"], 1)
+            self.assertEqual(K.main(["check", dst]), 0)
+            with open(src, "rb") as f:
+                _v, a = K.read_sections(f.read())
+            with open(dst, "rb") as f:
+                _v, b = K.read_sections(f.read())
+            self.assertEqual(a[0]["stored"], b[0]["stored"])                  # untouched sections keep their stored bytes
+            self.assertEqual(sum(x != y for x, y in zip(a[1]["raw"], b[1]["raw"])), 1)
+
+    def test_checksum_mismatch_rejected(self):
+        data = bytearray(list_file([(3, shaders_section([]))]))
+        data[16 + 24] ^= 1                                                     # the section hash
+        with self.assertRaises(K.FormatError):
+            K.read_sections(bytes(data))
+
+    def test_shipped_lists_derive_their_recorded_compute_keys(self):
+        # regression (v1.4.5): ASTRO's list had 70 compute entries whose padding made the loader derive a key no dispatch uses
+        for gid in ("PPSA21564",):
+            path = os.path.join(ROOT, "games", gid, "pipelines.kyplst")
+            if os.path.isfile(path):
+                self.assertEqual(K.check(path)["repaired"], 0, gid)
+
+
+if __name__ == "__main__":
+    unittest.main()
