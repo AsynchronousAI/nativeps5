@@ -281,6 +281,22 @@ class EnvTests(Base):
         self.assertIn("KYTY_PIPELINE_JOURNAL", d) if os.path.isfile(os.path.join(game.REPO, "titles/kyty-preset.env")) else None
 
 
+class PresetFastFirstTests(unittest.TestCase):
+    """v1.4.5: pipeline fast-first is off in the shipped Kyty preset (no measured gain on KosmicKrisp; crashed Sparta)."""
+    def preset_words(self):
+        txt = open(os.path.join(game.REPO, "titles", "kyty-preset.env")).read()
+        return [w for w in txt.split() if w.startswith("KYTY_PIPELINE_FAST_FIRST=")]
+
+    def test_fast_first_default_off(self):
+        self.assertEqual(self.preset_words(), ["KYTY_PIPELINE_FAST_FIRST=0"])
+
+    def test_no_title_profile_turns_it_back_on(self):
+        for tid in os.listdir(os.path.join(game.REPO, "games")):
+            f = os.path.join(game.REPO, "games", tid, "game.tsv")
+            if os.path.isfile(f):
+                self.assertNotIn("KYTY_PIPELINE_FAST_FIRST=1", open(f).read(), tid)
+
+
 class AstroProfileTests(unittest.TestCase):
     """The shipped ASTRO BOT profile (real file): the v1.4 depth-compression word is on for Kyty only and a later --env row can switch it off."""
     def compose(self, **kw):

@@ -3,6 +3,14 @@
 Changes across the four repositories (this one, `nativeps5-recomp`, `nativeps5-kyty`, `nativeps5-anyps5`); the
 pinned commits are in [components.lock](components.lock).
 
+## v1.4.5
+
+No shader-cache rebuild: the codegen fingerprint is unchanged from v1.4.4.
+
+- **Pipeline fast-first is off by default (`KYTY_PIPELINE_FAST_FIRST=0` in `titles/kyty-preset.env`; the option is kept).** It measured no gain on KosmicKrisp and it crashed or stalled Sons of Sparta in about 4 of 6 starts. Set `KYTY_PIPELINE_FAST_FIRST=1` to opt in.
+- **Kyty: use-after-free fix in fast-first.** The background optimizer could receive a transient tessellation shader module that had already been freed (KosmicKrisp `nir_shader_clone` crash). Kyty now pins the stage modules of a background compile (`nativeps5-kyty` pin moves to the fix commit).
+- **Tests:** `tests/test_game.py` checks the preset default.
+
 ## Unreleased (v1.4.4)
 
 **Update note: the first start after updating rebuilds the shader cache once.** `nativeps5-kyty` moves to `v1.4.4` with a new shader-compiler version (codegen fingerprint), so the program cache of v1.4.3 is replaced: the first start of each title replays its warm list behind the loading card, then `nps5 cache metal <id>` (or the start itself) regenerates our Metal rows. Measured from an empty cache: ASTRO BOT 17 min 37 s on an M5 Pro (machine idle), 16 min 32 s on an M4 Pro laptop (some other work running; plan on about 15 to 20 minutes); SAROS 9 min 46 s on the M5 Pro; later starts are unchanged. Your journals and saves are kept.

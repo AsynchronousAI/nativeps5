@@ -1604,7 +1604,7 @@ KYTY_PIPELINE_COLD_SALT	kyty		src/graphics/host_gpu/vulkanCommon.cpp
 KYTY_PIPELINE_DELTA_OUT	kyty	file that receives the keys a replay built that the driver cache did not know before (prepare tooling)	src/graphics/host_gpu/renderer/pipeline/pipelineCache.cpp
 KYTY_PIPELINE_DYNAMIC_STATE	kyty		src/graphics/host_gpu/renderer/pipeline/pipelineCache.cpp
 KYTY_PIPELINE_FAST_FIRST	kyty		src/graphics/host_gpu/renderer/pipeline/pipelineFastFirst.h
-KYTY_PIPELINE_FAST_FIRST	nativeps5		titles/kyty-preset.env
+KYTY_PIPELINE_FAST_FIRST	nativeps5	default `0` (off) since v1.4.5, option kept (`1` = build a quick first pipeline, optimize in the background); no measured gain on KosmicKrisp and it crashed or stalled Sons of Sparta	titles/kyty-preset.env
 KYTY_PIPELINE_FAST_FIRST_DRAIN_S	kyty		src/graphics/host_gpu/renderer/pipeline/pipelineCache.cpp
 KYTY_PIPELINE_FAST_FIRST_MAX_PENDING	kyty		src/graphics/host_gpu/renderer/pipeline/pipelineCache.cpp
 KYTY_PIPELINE_FAST_FIRST_PROBE	kyty		src/graphics/host_gpu/renderer/pipeline/pipelineCache.cpp
