@@ -63,6 +63,15 @@ class Prepare(unittest.TestCase):
         a = prep().split("\n")[3]
         self.assertTrue(self.ok(prep(arch=a.replace("pending 0", "pending 9") + "\n" + a)))
 
+    def test_pending_written_by_a_later_flush_passes(self):
+        # v1.4.5 prepare: the last periodic stats line said pending 5, the segment written right after it held those 5
+        a = prep().split("\n")[3].replace("pending 0", "pending 5")
+        seg = "[kk-archive] segment written (periodic): 5 pipelines, 0.16 MiB, serialize 8.9 ms, reopen 0.1 ms: /x/seg-1.mtl4a"
+        self.assertTrue(self.ok(prep(arch=a + "\n" + seg)))
+        self.assertFalse(self.ok(prep(arch=a + "\n" + seg.replace(": 5 pipelines", ": 4 pipelines"))))
+        self.assertFalse(self.ok(prep(arch=seg + "\n" + a)))                      # a segment BEFORE the stats line does not count
+        self.assertTrue(self.ok(prep(arch=a, extra="Close: KosmicKrisp archive flush wrote 5 pipelines in 333 ms (global namespace)")))
+
     def test_unfinished_prepare_and_incomplete_progress_fail(self):
         self.assertFalse(self.ok(prep(done="")))
         self.assertFalse(self.ok(prep(prog="KYTY_EVENT: prepare-progress frame=0 t=9 phase=compute shaders=100/100 pipelines=57/57 compute=12/20")))

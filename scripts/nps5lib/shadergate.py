@@ -9,7 +9,7 @@ prepare FAILS unless
   * every "Shader precompile: done, X/Y" line has 0 failed and 0 skipped (X == Y; compiled + reloaded + present == Y),
   * graphics pipelines: 0 failed, "not published" (skipped) <= GFX_SKIP_MAX (20; the 17 ASTRO outdated-binding-hash pipelines fit),
   * "Compute prewarm: N requested, N built and published, ... 0 failed",
-  * the last "[kk-archive] stats" line has pending 0 and libraries 0 (libraries compiled from source),
+  * the last "[kk-archive] stats" line has pending 0 (or that many written by the segment / close flush lines after it) and libraries 0 (libraries compiled from source),
   * "Prepare shaders: done" was reached, no "failed to compile" count > 0, and the last prepare-progress line is complete.
   (A progress counter that counts failures as done cannot hide them: the failed/skipped counters are read, not the X/X.)
 game FAILS on ANY shader, pipeline or compute compile before the launch line or during the run: precompile "compiled" > 0, the last
@@ -34,6 +34,8 @@ ARCHIVE = re.compile(r"\[kk-archive\] stats \(([a-z]+)\): libraries (\d+) \(\d+ 
 PROGRESS = re.compile(r"KYTY_EVENT: prepare-progress .*?shaders=(\d+)/(\d+) pipelines=(\d+)/(\d+) compute=(\d+)/(\d+)")
 FAILED_TO_COMPILE = re.compile(r"(\d+) failed to compile")
 METALLIB = re.compile(r"\[kk-metallib\] .*hits (\d+) misses (\d+)\)")
+SEGMENT = re.compile(r"\[kk-archive\] segment written \([a-z]+\): (\d+) pipelines")
+CLOSE_FLUSH = re.compile(r"Close: KosmicKrisp archive flush wrote (\d+) pipelines")
 LAUNCH = re.compile(r"^Launch phase:|KYTY_EVENT: first-flip", re.M)
 
 
@@ -50,6 +52,13 @@ def read_allow(path):
             raise ValueError("%s:%d: need kind<TAB>max<TAB>reason with kind in %s" % (path, n, sorted(KINDS)))
         out[f[0]] = (int(f[1]), f[2].strip())
     return out
+
+
+def flushed_after(a, text):
+    """Pipelines KK wrote to its archive after the stats line a: the `segment written` lines that follow it (same log) plus Kyty's close
+    flush. The periodic stats line is printed BEFORE the flush that empties `pending` (v1.4.5 prepare: pending 5, then a 5-pipeline
+    segment; playtest: pending 42, then the close flush wrote 42), so its pending alone is not proof of an unsaved archive."""
+    return sum(int(n) for n in SEGMENT.findall(text, a.end())) + sum(int(n) for n in CLOSE_FLUSH.findall(text))
 
 
 def last(rx, text):
@@ -105,11 +114,12 @@ def judge_prepare(text, allow=None):
         bad.append("no '[kk-archive] stats' line")
     else:
         _, libs, comp, pend = a.groups()
-        if int(pend):
-            bad.append("kk-archive: last stats line has pending %s (archive not flushed)" % pend)
+        later = flushed_after(a, text)
+        if int(pend) > later:
+            bad.append("kk-archive: last stats line has pending %s and only %d written after it (archive not flushed)" % (pend, later))
         if int(libs):
             bad.append("kk-archive: %s libraries compiled from source (build the metallibs first, then prepare)" % libs)
-        info.append("kk-archive (last): pending %s, libraries from source %s, pipelines compiled %s" % (pend, libs, comp))
+        info.append("kk-archive (last): pending %s (%d written after that line), libraries from source %s, pipelines compiled %s" % (pend, later, libs, comp))
     if "Prepare shaders: done" not in text:
         bad.append("'Prepare shaders: done' never printed (prepare did not finish)")
     for n in FAILED_TO_COMPILE.findall(text):
