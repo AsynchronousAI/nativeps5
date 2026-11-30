@@ -297,6 +297,34 @@ class PresetFastFirstTests(unittest.TestCase):
                 self.assertNotIn("KYTY_PIPELINE_FAST_FIRST=1", open(f).read(), tid)
 
 
+class SpartaCronosProfileTests(unittest.TestCase):
+    """v1.4.5 ships Sons of Sparta (PPSA28997) and Cronos (PPSA24096): the entries parse, compose on the Kyty preset
+    (the env_forbidden counter-heap timestamps are overridden) and keep fast-first off."""
+    def compose(self, tid):
+        p = game.Profile(os.path.join(game.REPO, "games", tid))
+        return {k: v for k, v, _ in game.compose_env(p)}
+
+    def test_both_compose_with_forbidden_word_overridden(self):
+        for tid in ("PPSA28997", "PPSA24096"):
+            d = self.compose(tid)
+            self.assertEqual(d["KYTY_EOP_TIMESTAMPS"], "cbtime", tid)
+            self.assertEqual(d["KYTY_PIPELINE_FAST_FIRST"], "0", tid)
+
+    def test_sparta_switches_registered(self):
+        reg = {l.split("\t")[0] for l in open(os.path.join(game.REPO, "docs", "env_switches.tsv")).read().splitlines()}
+        d = self.compose("PPSA28997")
+        for k in ("NPS5_WINDOW_TITLE_NAME", "NPS5_SELF_MEM_LIMIT_MB", "KYTY_PIPELINE_FAST_FIRST", "KYTY_EOP_TIMESTAMPS"):
+            self.assertIn(k, d)
+            self.assertIn(k, reg, k)
+
+    def test_sparta_pad_script_has_no_semicolon_in_comments(self):
+        # a ';' inside a vpad comment made the pad parser reject the whole script (v1.4.4)
+        for f in os.listdir(os.path.join(game.REPO, "games", "PPSA28997", "pad")):
+            for line in open(os.path.join(game.REPO, "games", "PPSA28997", "pad", f)).read().splitlines():
+                if line.lstrip().startswith("#"):
+                    self.assertNotIn(";", line, f)
+
+
 class AstroProfileTests(unittest.TestCase):
     """The shipped ASTRO BOT profile (real file): the v1.4 depth-compression word is on for Kyty only and a later --env row can switch it off."""
     def compose(self, **kw):

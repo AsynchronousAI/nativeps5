@@ -7,7 +7,7 @@ Game note. No game data is here and none is accepted; you need your own dump ([C
 - **Engine and graphics:** Unreal Engine 5.5 line, the same generation as SAROS (cvar table within a few names of SAROS's; MegaLights and
   Substrate present). Bink 2 movies are decoded in the game's own code, so no AvPlayer is involved. Wwise 2023.1 audio.
 - **Back end:** `kyty`. It runs on the SAROS stack: its imports are a subset of SAROS's, and nothing Cronos-specific was needed outside
-  what SAROS already brought. There is **no translator profile** (`profiles/PPSA24096.json` does not exist yet) and no pipeline list.
+  what SAROS already brought. The translator profile (`profiles/PPSA24096.json`, since v1.4.5) carries `-allow-unsupported` and the SAROS switches; there is no pipeline list.
 - **Status as of 2026-11-24** (an M5 Pro, 24 GB): the title translates, boots, shows the "press a button" menu, passes sign-in, the
   agreement screen and loads into the game with a controller. With a warm shader cache a 150 s run starts with no live shader compiles
   (a startup pre-compile of 695 permutations takes under a second), renders the menu at 5.4 ms p50, and was still loading at the end of

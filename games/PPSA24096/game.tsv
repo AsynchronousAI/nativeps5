@@ -1,6 +1,6 @@
 # Cronos: The New Dawn (PS5, Unreal Engine 5.5 line, AGC graphics). Schema: games/schema.tsv. See README.md: bring-up only.
 # key<TAB>value, comments on their own lines. No game data: identifiers, counts and switches only.
-# No translator profile (ps5recomp/profiles/PPSA24096.json) exists yet: the title ran on the SAROS stack. Nothing here is validated.
+# Translator profile (ps5recomp/profiles/PPSA24096.json, v1.4.5): -allow-unsupported plus the SAROS KosmicKrisp switches; the title ran on the SAROS stack. Nothing here is validated.
 
 # ---- Identity ----
 title_id	PPSA24096
