@@ -313,7 +313,7 @@ class SpartaCronosProfileTests(unittest.TestCase):
     def test_sparta_switches_registered(self):
         reg = {l.split("\t")[0] for l in open(os.path.join(game.REPO, "docs", "env_switches.tsv")).read().splitlines()}
         d = self.compose("PPSA28997")
-        for k in ("NPS5_WINDOW_TITLE_NAME", "NPS5_SELF_MEM_LIMIT_MB", "KYTY_PIPELINE_FAST_FIRST", "KYTY_EOP_TIMESTAMPS"):
+        for k in ("NPS5_WINDOW_TITLE_NAME", "NPS5_SELF_MEM_LIMIT_MB", "KYTY_PIPELINE_FAST_FIRST", "KYTY_EOP_TIMESTAMPS", "NPS5_VQ_RESERVED_UNCOMMITTED", "NPS5_PRX_ENTRY_ARGS", "NPS5_PTHREAD_ATTR_REAL", "NPS5_UMTX_OP", "NPS5_SAVEDATA_PREPARE_RW", "NPS5_AVPLAYER_UNITY", "NPS5_ACM_CONTEXT_OK"):
             self.assertIn(k, d)
             self.assertIn(k, reg, k)
 
