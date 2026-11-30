@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Fixture tests for scripts/nps5lib/run.py: env layering, refusals, arm parsing, queue, run.json schema. No title is run."""
-import importlib.util, os, sys, tempfile, unittest, json
+import importlib.util, os, re, sys, tempfile, unittest, json
 sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
 spec = importlib.util.spec_from_file_location("nps5run", os.path.join(HERE, "..", "scripts", "nps5lib", "run.py"))
@@ -60,6 +60,33 @@ class T(unittest.TestCase):
         self.titles('LIBS="%s"\n' % os.path.join(self.d, "b"))
         self.assertEqual(self.plan([]).env["DYLD_LIBRARY_PATH"], tree)
         self.assertEqual(run.host_lib_dir("/nowhere/at/all"), "/nowhere/at/all/core/libs/libs/unpatched")
+
+    # ---- shipped Sparta play scene: the composed pad script is a real file the pad parser accepts
+    def test_sparta_play_scene_composes_a_parseable_pad_script(self):
+        repo = os.path.join(HERE, "..")
+        env = dict(self.env, NPS5_GAMES_DIR=os.path.join(repo, "games"), NPS5_RUN_REASON="unit test")
+        titles = os.path.join(self.d, "titles"); open(os.path.join(titles, "PPSA28997.env"), "w").write("APP0=/dump\nBIN=/b/native\n")
+        tid, opts = run.parse_args(["PPSA28997", "--scene", "play"])
+        plan = run.compose(tid, opts, env)
+        self.assertEqual(plan.env["NPS5_VPAD_TYPE"], "ps5")
+        script = plan.env["NPS5_VPAD_SCRIPT"]
+        self.assertTrue(script.startswith("@"), script)
+        path = script[1:]
+        self.assertTrue(os.path.isfile(path), path)
+        events = 0; held = set()
+        for n, line in enumerate(open(path).read().splitlines(), 1):
+            if not line.strip():
+                continue
+            if line.lstrip().startswith("#"):
+                self.assertNotIn(";", line, "%s:%d ';' in a comment rejects the whole script" % (path, n))
+                continue
+            m = re.fullmatch(r"(\d+):([+-]?)(\w+)", line.strip())
+            self.assertIsNotNone(m, "%s:%d not 'ms:+btn|-btn': %r" % (path, n, line))
+            events += 1
+            if m.group(2) == "+": held.add(m.group(3))
+            elif m.group(2) == "-": held.discard(m.group(3))
+        self.assertGreater(events, 50)
+        self.assertEqual(held, set(), "a button is left held at the end")
 
     # ---- layering
     def test_shader_cache_words_never_raise(self):
