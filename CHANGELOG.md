@@ -3,6 +3,10 @@
 Changes across the four repositories (this one, `nativeps5-recomp`, `nativeps5-kyty`, `nativeps5-anyps5`); the
 pinned commits are in [components.lock](components.lock).
 
+## Unreleased (v1.4.6)
+
+- **ASTRO BOT: 6 custom Metal shader rows removed (2 shader texts).** Their outputs differed from KosmicKrisp in up to 19 of 8192 words on recorded level inputs on both M6 test machines (in 1 lane by more than 2 stored units for one text, in 14 for the other). KosmicKrisp own shaders are used for these pairs again. 12 further rows that the same check flagged (6 shader texts) stay, labelled `outprec:1` (no lane beyond 1 stored unit) or `outprec:2` (no lane beyond 2). List 530 -> 524 graphics rows.
+
 ## v1.4.5
 
 **Update note: the first start after updating rebuilds the shader cache once.** The v1.4.4 clang-format commit is merged into the v1.4.5 Kyty line, and the codegen fingerprint follows the source text, so it changes from v1.4.4 and the program cache of v1.4.4 is replaced. Run `nps5 cache prepare <id>` ahead (or let the first start do it behind the loading card). ASTRO BOT on an M4 Pro laptop: about 18 minutes from an empty cache (10 min 19 s, then 7 min 39 s for the final passes after the first run was stopped by another GPU program; other work running), so plan on about 15 to 20 minutes. Your journals and saves are kept.

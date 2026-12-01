@@ -121,6 +121,95 @@ class GameRun(unittest.TestCase):
         self.assertFalse(self.ok(t))
         self.assertFalse(self.ok(t, {"game_pipelines_compiled": (17, "r")}))
 
+ROW = {"gpu_class": "g16@os27", "route": "hoover_beach", "min_kernels_matched": 68, "min_pairs_matched": 188, "min_compute_used": 19, "min_gfx_used": 73,
+       "evidence": "e", "reason": "r"}
+GEN = ("prepare: Metal shaders: 75 of 76 verified kernels generated; KosmicKrisp built 68 of the listed kernels in pass 1; GPU class g16@os27, 1 listed for other GPUs only\n"
+       "prepare: Metal graphics: 217 of 288 verified vertex+fragment pairs generated; skipped: x 8; GPU class g16@os27, 63 listed for other GPUs only\n")
+MATCH = "prepare: Metal shaders: %d of 76 listed kernels and %d of 288 listed pairs match on this Mac (0 + 0 by this Mac's own key, the rest by the canonical key)\n"
+COMPILED = "prepare: Metal shaders: 19 compiled, %d failed to compile (KosmicKrisp's own kernel is kept for those)\n"
+
+
+def overrides(c, g):
+    return "".join("[kk-mslinject] override %016x local_size 64 1 1 (KK 32 1 1) 1.3 ms async\n" % i for i in range(c)) + \
+        "".join("[kk-mslinject] gfx override %016x/%016x 2.2 ms\n" % (i % 39, i % 39) for i in range(g))
+
+
+class CustomShaders(unittest.TestCase):
+    def prep(self, log, rows=(ROW,), route="hoover_beach"):
+        return G.judge_prepare(prep(extra=log), None, list(rows), None, route)
+
+    def test_prepare_at_baseline_passes_and_prints_counts(self):
+        ok, lines = self.prep(GEN + MATCH % (68, 188) + COMPILED % 0)
+        self.assertTrue(ok)
+        out = "\n".join(lines)
+        self.assertIn("matched on this Mac: 68 of 76 listed kernels, 188 of 288 listed pairs (GPU class g16@os27)", out)
+        self.assertIn(">= 68 kernels, >= 188 pairs", out)
+
+    def test_prepare_below_baseline_fails(self):
+        self.assertFalse(self.prep(GEN + MATCH % (67, 188))[0])
+        self.assertFalse(self.prep(GEN + MATCH % (68, 187))[0])
+
+    def test_prepare_failed_compile_fails(self):
+        self.assertFalse(self.prep(GEN + MATCH % (68, 188) + COMPILED % 2)[0])
+
+    def test_prepare_custom_shaders_off_fails_when_baseline_exists(self):    # no Metal shaders line at all
+        ok, lines = self.prep("")
+        self.assertFalse(ok)
+        self.assertIn("custom Metal shaders off?", "\n".join(lines))
+
+    def test_prepare_no_baseline_is_a_warn_not_a_fail(self):
+        for rows, route in (((), "hoover_beach"), ((ROW,), "other_route"), ((dict(ROW, gpu_class="g17@os27"),), "hoover_beach")):
+            ok, lines = self.prep(GEN + MATCH % (1, 1), rows, route)     # the log's GPU class is g16@os27
+            self.assertTrue(ok)
+            self.assertIn("WARN: custom shaders: no baseline", "\n".join(lines))
+
+    def test_game_at_baseline_passes_and_prints_counts(self):
+        ok, lines = G.judge_game(game(extra=overrides(19, 73)), None, [ROW], None, "hoover_beach")
+        self.assertTrue(ok)
+        self.assertIn("compute 19 (19 distinct), graphics 73 (39 distinct)", "\n".join(lines))
+
+    def test_game_below_baseline_or_no_overrides_fails(self):
+        for c, g in ((18, 73), (19, 72), (0, 0)):
+            self.assertFalse(G.judge_game(game(extra=overrides(c, g)), None, [ROW], None, "hoover_beach")[0], (c, g))
+
+    def test_game_no_baseline_warns_only(self):
+        for rows, route in (([], None), ([ROW], "other_route")):
+            ok, lines = G.judge_game(game(), None, rows, None, route)
+            self.assertTrue(ok)
+            self.assertIn("WARN: custom shaders: no baseline", "\n".join(lines))
+
+    def test_game_single_class_baseline_applies_without_gpu_argument(self):
+        self.assertFalse(G.judge_game(game(), None, [ROW], None, "hoover_beach")[0])
+
+    def test_shipped_baselines_parse_counts_only(self):
+        files = glob.glob(os.path.join(G.CUSTOM_DIR, "*.tsv"))
+        self.assertTrue(files)
+        for f in files:
+            rows = G.read_custom(f)
+            self.assertTrue(rows, f)
+            for line in open(f):                                              # no shader keys / hashes: no 16-hex-digit words
+                self.assertIsNone(__import__("re").search(r"\b[0-9a-f]{16}\b", line), f)
+        r = G.read_custom(os.path.join(G.CUSTOM_DIR, "PPSA21564.tsv"))[0]
+        self.assertEqual((r["gpu_class"], r["route"], r["min_kernels_matched"], r["min_pairs_matched"], r["min_compute_used"], r["min_gfx_used"]),
+                         ("g16@os27", "hoover_beach", 68, 188, 19, 73))
+        # ASTRO EU 01.019 (aeushaders2 2026-12-01): one Sky Garden row per class; only g17 (box 3 M5) has measured override use so far
+        eu = {r["gpu_class"]: r for r in G.read_custom(os.path.join(G.CUSTOM_DIR, "PPSA21567.tsv"))}
+        self.assertEqual(sorted(eu), ["g16@os27", "g17@os27", "g18@os27"])
+        # aeucompute2 (2026-12-01): g17 raised by the union run (new compute rows): 106 kernels matched, 21 compute overrides used
+        self.assertEqual({c: (r["route"], r["min_kernels_matched"], r["min_pairs_matched"]) for c, r in eu.items()},
+                         {"g16@os27": ("underwater_aerial_garden", 68, 100), "g18@os27": ("underwater_aerial_garden", 68, 100),
+                          "g17@os27": ("underwater_aerial_garden", 106, 100)})
+        self.assertEqual((eu["g17@os27"]["min_compute_used"], eu["g17@os27"]["min_gfx_used"]), (21, 57))
+        self.assertEqual(G.custom_rows(list(eu.values()), "g16@os27", "underwater_aerial_garden")[0][0]["min_gfx_used"], 0)
+
+    def test_bad_baseline_row_is_refused(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "a.tsv")
+            for row in ("g16@os27\tr\t1\t2\t3\t4\te\t\n", "g16@os27\tr\tx\t2\t3\t4\te\tr\n", "g16@os27\tr\t1\t2\t3\n"):
+                open(p, "w").write(row)
+                with self.assertRaises(ValueError):
+                    G.read_custom(p)
+
 
 class Allowlists(unittest.TestCase):
     def test_every_shipped_allowlist_parses_with_reasons(self):
