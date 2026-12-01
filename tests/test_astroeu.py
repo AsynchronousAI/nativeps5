@@ -33,7 +33,16 @@ class AstroEUProfile(unittest.TestCase):
         self.assertEqual(p.one("canonical_lineage"), "eu_base")
         self.assertIsNone(p.one("patches_default"))
         self.assertFalse(os.path.exists(os.path.join(p.dir if hasattr(p, "dir") else os.path.join(game.REPO, "games", EU), "patches.py")))
-        self.assertFalse(os.path.exists(os.path.join(game.REPO, "games", EU, "pipelines.kyplst")))   # 01.007 list: replaced after the 01.019 harvest
+        self.assertEqual(p.one("stage"), "S3")
+
+    def test_shader_list_is_the_0119_harvest(self):
+        # the shipped list is the 01.019 one (title + version stamped in the zstd list header's info), with its .verified
+        d = os.path.join(game.REPO, "games", EU)
+        lst, ver = os.path.join(d, "pipelines.kyplst"), os.path.join(d, "pipelines.kyplst.verified")
+        self.assertTrue(os.path.isfile(lst) and os.path.isfile(ver))
+        jp = os.path.join(game.REPO, "games", JP, "pipelines.kyplst")
+        if os.path.isfile(jp):
+            self.assertNotEqual(open(lst, "rb").read(), open(jp, "rb").read())   # never the 01.007 list
 
     def test_env_is_this_title(self):
         for gpu in ("kyty", "anyps5"):

@@ -14,7 +14,16 @@ Game note for the EU package build of ASTRO BOT. No game data is here and none i
   (`<file>.nps5seg/manifest.json`, `nps5pkgref/1`) made by `tools/pkgref_stubs.py` of ps5recomp; the runtime reads the
   bytes through the helper `nps5-pkgfsd` (`NPS5_PKG`, `NPS5_PKGFSD` in `titles/PPSA21567.env`). Only `eboot.bin` and the
   two modules are real files (plus `sce_sys/param.json` from the package's outer container).
-- **Stage:** S2 (translated; first boot pending), 2026-12-01, box 3 (Mac17,16, M5 Pro, macOS 27.0).
+- **Package pieces outside the file tree:** `param.json`, `icon0.png` and `pic0-2.png` live in the package's outer CNT
+  container; `pkgref_stubs.py` copies those plain entries to `sce_sys/` (the .app icon comes from `icon0.png`).
+- **Movies:** the logo and level movies are package-backed files; AvPlayer reads them through the VFS (custom FFmpeg
+  I/O). Without that the logo movie failed to open and the title stayed black.
+- **Saves:** 01.019 writes the same save as 01.007 (`savedata/user_10000000/sce_sdmemory/`: `memory.dat` 2 MiB,
+  `sce_sys/param.sfo` and `param.bin`); its `param.sfo` differs from an 01.007 one only in `TITLE_ID`. A PPSA21564 save
+  copied in (only `TITLE_ID` rewritten, `memory.dat` untouched) loads: the game opened the player's hub and saved it
+  back in its own format. The runtime does not check the title ID of a save, so no alias is needed.
+- **Stage:** S3 (boots, title, world map and levels render, saves load; shader list harvested), 2026-12-01, box 3
+  (Mac17,16, M5 Pro, macOS 27.0).
 
 ## Carried over from PPSA21564
 
@@ -24,7 +33,12 @@ Game note for the EU package build of ASTRO BOT. No game data is here and none i
 | `framerate_block` (real-time game speed) | yes, at the 01.019 address `0x93f0040` | the only block of its value pattern in 01.019; the runtime checks the layout before use |
 | `scenery` rows of the two Sky Garden files with the same sha256 in 01.019 | yes | the `src=` hash matches |
 | `scenery` rows of the Apes level and of the third Sky Garden file, the Apes `levelfix` row | no | those level files changed in 01.019 (re-derive) |
-| `patches.py` cuts (`dr`, `mode`, `nt`, `gi`, `lowres`), recompiler patch points (fast lighting, upscaling, render scale), physics substep and diagnostics tables, tier-1 seeds | no | guest-address keyed; in 01.019 the functions moved and most changed (re-find by instruction, then re-validate) |
-| `pipelines.kyplst` | no | the 01.007 list; replaced by the 01.019 harvest |
+| recompiler patch point fast lighting | yes, re-found: 01.019 site `0x73b4522` in function `0x73b43d0` (ps5recomp `profiles/patches/PPSA21567.json`) | located by the byte signature AstroHybrid v1.2.33 publishes for 01.019 (credit below), asserted by the function's SHA-256 |
+| `patches.py` cuts (`dr`, `mode`, `nt`, `gi`, `lowres`), patch points upscaling and render scale, physics substep and diagnostics tables, tier-1 seeds | no | guest-address keyed; in 01.019 the functions moved and most changed (re-find by instruction, then re-validate) |
+| `pipelines.kyplst` | rebuilt | the 01.007 list retargeted to the 01.019 executable (392 of 1239 shaders found there, 302 pipelines) merged with the 01.019 harvest |
+
+Credit: the 01.019 code sites (non-tiled lighting, and the not yet ported dynamic resolution, cloth, Havok contact,
+Garlic pool and command-buffer sites) were located with the byte signatures published by AstroHybrid
+(imnotsharingmyname, pcportastrobot). Only the facts (addresses, instruction bytes) are used; no AstroHybrid code.
 | Metal key lists (`metal-*.tsv`, `fast-math-deny.txt`, key guards) | yes | keyed by shader hash and checked against the player's own dump at prepare time; a key that is not in 01.019 is simply not used |
 | `validated.tsv`, `lineage` rows of 01.007 | no | evidence of the other build |

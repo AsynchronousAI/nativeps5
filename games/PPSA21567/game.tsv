@@ -10,7 +10,7 @@ engine	Team Asobi in-house (not Unreal); video through libSceAvPlayer; tbb worke
 graphics	AGC; compute-heavy (tiled lighting megakernels), mesh shaders, own temporal upscaler
 build	01.019	eboot=869427fee21bcf26	size=259315287
 package	01.019
-stage	S2
+stage	S3
 
 # ---- Translated binary lineages (one row per relink that was run; patches.py keeps the shift per lineage) ----
 # The 01.007 lineages (base .. int4) are binaries of another eboot and do not apply. 01.019 starts a new lineage.
