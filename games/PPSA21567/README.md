@@ -36,9 +36,23 @@ Game note for the EU package build of ASTRO BOT. No game data is here and none i
 | recompiler patch point fast lighting | yes, re-found: 01.019 site `0x73b4522` in function `0x73b43d0` (ps5recomp `profiles/patches/PPSA21567.json`) | located by the byte signature AstroHybrid v1.2.33 publishes for 01.019 (credit below), asserted by the function's SHA-256 |
 | `patches.py` cuts (`dr`, `mode`, `nt`, `gi`, `lowres`), patch points upscaling and render scale, physics substep and diagnostics tables, tier-1 seeds | no | guest-address keyed; in 01.019 the functions moved and most changed (re-find by instruction, then re-validate) |
 | `pipelines.kyplst` | rebuilt | the 01.007 list retargeted to the 01.019 executable (392 of 1239 shaders found there, 302 pipelines) merged with the 01.019 harvest |
-
-Credit: the 01.019 code sites (non-tiled lighting, and the not yet ported dynamic resolution, cloth, Havok contact,
-Garlic pool and command-buffer sites) were located with the byte signatures published by AstroHybrid
-(imnotsharingmyname, pcportastrobot). Only the facts (addresses, instruction bytes) are used; no AstroHybrid code.
 | Metal key lists (`metal-*.tsv`, `fast-math-deny.txt`, key guards) | yes | keyed by shader hash and checked against the player's own dump at prepare time; a key that is not in 01.019 is simply not used |
 | `validated.tsv`, `lineage` rows of 01.007 | no | evidence of the other build |
+
+Credit: the 01.019 code sites (non-tiled lighting, dynamic resolution, cloth, Havok contact, Garlic pool and
+command-buffer sites) were located with the byte signatures published by AstroHybrid v1.2.33 (imnotsharingmyname,
+pcportastrobot). Only the facts (addresses, instruction bytes, intent) are used; no AstroHybrid code.
+
+AstroHybrid 01.019 sites in ps5recomp (`profiles/patches/PPSA21567.json`, `profiles/funcrepl/PPSA21567-physsub.json`),
+each asserted by its function's SHA-256:
+
+| Setting (env) | Site | Ours | Default |
+|---|---|---|---|
+| `fast_lighting` (`NPS5_ASTRO_FAST_LIGHTING`) | `0x73b4522` | branch-always | on |
+| `garlic_pool` (`NPS5_ASTRO_GARLIC_POOL=game\|raised`) | `0x2a118e` `mov eax,0x87c00000` | value choice, raised = +256 MiB | game |
+| `havok_contact_guard` (`NPS5_ASTRO_HAVOK_GUARD`) | `jb` at `0x86d94b` | branch-never-if-zero r15 (NULL shape) | on |
+| `dynres` (`NPS5_ASTRO_DYNRES=game\|fixed`) | `add r14d,[rbx+8]` at `0x73e5ab1` | override keep_negative, level 0 = 1080p | game |
+| `soft_cmdbuf_assert` (`NPS5_ASTRO_SOFT_ASSERT`) | `je` at `0x4a0c3c` | branch-always past `int 0x42` | on |
+| cloth dt clamp (`NPS5_PHYS_SUBSTEP=0` off) | ApCloth::Step `0x10e08b0` | physsub cloth wrap, dt <= 1/60 s | on |
+| command-buffer table 7,7,4,4,6 -> 16 | `0x8491550` (read-only segment) | not ported: needs a data writer that runs before the guest starts | - |
+| memcpy NULL guards | `0x47170d`, `0x4717ef`, `0x4718bc` | not ported: they change jump targets | - |
