@@ -1,0 +1,378 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: computerguy526 <355510486+computerguy526@users.noreply.github.com>
+Date: Tue, 1 Dec 2026 12:33:33 +0000
+Subject: [PATCH] kosmickrisp: opt-in NPS5_KK_TESS_EXACT_GRIDS=1: exact compute
+ grids for tessellated draws
+
+An indirect patch draw dispatched its vertex and control kernels through
+dispatchThreadgroupsWithIndirectBuffer with thread counts in the buffer, so
+the vertex kernel ran KK_POLY_WG_SIZE (64) times and the control kernel
+output_patch_size times too wide. Neither kernel bounds its thread index:
+the extra threads wrote into the vertex slots of the following instances,
+so an instanced indirect patch draw got garbage vertices.
+
+With the switch the vertex kernel is dispatched by thread count (the
+indirect-local grid the geometry path uses), the control grid counts
+patches, and vertices that make no whole patch are not run. Those leftover
+vertices (e.g. an index count of 4 with 3-point patches) shifted every
+instance after the first, in direct draws too, because the control stage
+finds patch p at p * input_patch_size of its instance while the vertex
+stage lays instances out count apart.
+
+Default off. GPU-free test kk_tess_grids_test (synthetic counts); Vulkan
+repro in the nativeps5 repository, kosmickrisp/tests/tess.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/kosmickrisp/libkk/kk_tess_grids.h         | 87 ++++++++++++++++++
+ src/kosmickrisp/libkk/kk_tessellation.cl      | 38 ++++----
+ src/kosmickrisp/vulkan/kk_cmd_draw.c          | 36 ++++++++
+ src/kosmickrisp/vulkan/meson.build            |  2 +-
+ .../vulkan/tests/kk_tess_grids_test.c         | 90 +++++++++++++++++++
+ 5 files changed, 236 insertions(+), 17 deletions(-)
+ create mode 100644 src/kosmickrisp/libkk/kk_tess_grids.h
+ create mode 100644 src/kosmickrisp/vulkan/tests/kk_tess_grids_test.c
+
+diff --git a/src/kosmickrisp/libkk/kk_tess_grids.h b/src/kosmickrisp/libkk/kk_tess_grids.h
+new file mode 100644
+index 0000000..962cccc
+--- /dev/null
++++ b/src/kosmickrisp/libkk/kk_tess_grids.h
+@@ -0,0 +1,87 @@
++/*
++ * Copyright 2026 nativeps5 contributors
++ * SPDX-License-Identifier: MIT
++ */
++
++#ifndef KK_TESS_GRIDS_H
++#define KK_TESS_GRIDS_H
++
++/* nps5 tess-grids: the compute grids of an indirect tessellated draw.
++ *
++ * The emulation runs the vertex stage, the control stage and the tessellator
++ * as compute kernels. A direct draw dispatches them by exact thread counts.
++ * An indirect draw learns its counts on the GPU (libkk_tess_setup_indirect)
++ * and dispatches through an indirect buffer. Metal's
++ * dispatchThreadgroupsWithIndirectBuffer: counts THREADGROUPS, and the
++ * vertex kernel has KK_POLY_WG_SIZE threads per group and the control kernel
++ * one group per patch (output_patch_size threads). Writing thread counts
++ * there ran the vertex stage KK_POLY_WG_SIZE times too wide and the control
++ * stage output_patch_size times too wide. Neither kernel bounds its thread
++ * index, so the extra threads wrote past their instance's slots: harmless
++ * with one instance, garbage vertices with several (an instanced indirect
++ * rect list drew slivers across the frame).
++ *
++ * exact != 0 (NPS5_KK_TESS_EXACT_GRIDS=1): the vertex stage is dispatched by
++ * thread count (the "indirect local" grid of poly_vertex_params, as the
++ * geometry path does) and the control grid counts patches.
++ * exact == 0: the grids as before.
++ *
++ * Shared by the OpenCL kernel and the GPU-free test (plain C types only).
++ */
++
++/* A vertex count that is not a multiple of the patch size: the leftover
++ * vertices make no patch. The control stage finds an instance's patch p at
++ * vertex p * input_patch_size of that instance's slots, while the vertex stage
++ * lays instances out verts_per_instance apart, so the leftover vertices must
++ * not be run at all (exact), or every instance after the first reads the
++ * wrong vertices. */
++static inline uint32_t
++kk_tess_whole_patch_vertices(uint32_t count, uint32_t input_patch_size,
++                             uint32_t exact)
++{
++   if (!exact || input_patch_size == 0)
++      return count;
++   return count - (count % input_patch_size);
++}
++
++/* grids: VS x/y/z, then TCS x/y/z, then tessellator x/y/z. */
++static inline void
++kk_tess_indirect_grids(uint32_t count, uint32_t instance_count,
++                       uint32_t input_patch_size, uint32_t output_patch_size,
++                       uint32_t exact, uint32_t *grids)
++{
++   uint32_t in_patches = input_patch_size ? count / input_patch_size : 0;
++
++   /* Vertex stage. exact: thread counts (also written to
++    * poly_vertex_params::grid by the caller); else threadgroup counts. */
++   grids[0] = count;
++   grids[1] = instance_count;
++   grids[2] = 1;
++
++   /* Control stage: threadgroups of output_patch_size threads. */
++   grids[3] = exact ? in_patches : in_patches * output_patch_size;
++   grids[4] = instance_count;
++   grids[5] = 1;
++
++   /* Tessellator: one thread per unrolled patch (its groups are 1 thread). */
++   grids[6] = in_patches * instance_count;
++   grids[7] = 1;
++   grids[8] = 1;
++}
++
++/* Threads the vertex and control kernels run for those grids, given the
++ * vertex kernel's threads per group (KK_POLY_WG_SIZE). */
++static inline uint32_t
++kk_tess_indirect_vs_threads(const uint32_t *grids, uint32_t exact,
++                            uint32_t vs_group_size)
++{
++   return grids[0] * grids[1] * grids[2] * (exact ? 1 : vs_group_size);
++}
++
++static inline uint32_t
++kk_tess_indirect_tcs_threads(const uint32_t *grids, uint32_t output_patch_size)
++{
++   return grids[3] * grids[4] * grids[5] * output_patch_size;
++}
++
++#endif
+diff --git a/src/kosmickrisp/libkk/kk_tessellation.cl b/src/kosmickrisp/libkk/kk_tessellation.cl
+index c4a9cae..3896fbb 100644
+--- a/src/kosmickrisp/libkk/kk_tessellation.cl
++++ b/src/kosmickrisp/libkk/kk_tessellation.cl
+@@ -7,6 +7,7 @@
+ 
+ #include "poly/geometry.h"
+ #include "poly/tessellator.h"
++#include "kosmickrisp/libkk/kk_tess_grids.h"
+ 
+ KERNEL(1)
+ libkk_tess_setup_indirect(
+@@ -17,9 +18,14 @@ libkk_tess_setup_indirect(
+    uint32_t in_index_size_B, uint64_t vertex_outputs /* bitfield */,
+ 
+    /* Tess control invocation counter if active, else zero */
+-   global uint32_t *tcs_statistic)
++   global uint32_t *tcs_statistic,
++
++   /* NPS5_KK_TESS_EXACT_GRIDS (kk_tess_grids.h) */
++   uint32_t exact_grids)
+ {
+-   uint count = indirect[0], instance_count = indirect[1];
++   uint count = kk_tess_whole_patch_vertices(indirect[0], p->input_patch_size,
++                                             exact_grids);
++   uint instance_count = indirect[1];
+    unsigned in_patches = count / p->input_patch_size;
+ 
+    /* TCS invocation counter increments once per-patch */
+@@ -76,18 +82,18 @@ libkk_tess_setup_indirect(
+          poly_index_buffer_range_el(in_index_buffer_range_el, indirect[2]);
+    }
+ 
+-   /* VS grid size */
+-   grids[0] = count;
+-   grids[1] = instance_count;
+-   grids[2] = 1;
+-
+-   /* TCS grid size */
+-   grids[3] = in_patches * p->output_patch_size;
+-   grids[4] = instance_count;
+-   grids[5] = 1;
+-
+-   /* Tess grid size */
+-   grids[6] = unrolled_patches;
+-   grids[7] = 1;
+-   grids[8] = 1;
++   /* VS, TCS and tess grids (kk_tess_grids.h) */
++   uint32_t g[9];
++   kk_tess_indirect_grids(count, instance_count, p->input_patch_size,
++                          p->output_patch_size, exact_grids, g);
++   for (uint i = 0; i < 9; ++i)
++      grids[i] = g[i];
++
++   /* exact: the VS is dispatched by thread count through its "indirect local"
++    * grid (threads, then the group size the CPU wrote). */
++   if (exact_grids && vp) {
++      vp->grid[0] = g[0];
++      vp->grid[1] = g[1];
++      vp->grid[2] = g[2];
++   }
+ }
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_draw.c b/src/kosmickrisp/vulkan/kk_cmd_draw.c
+index fd5e8a6..314f1e9 100644
+--- a/src/kosmickrisp/vulkan/kk_cmd_draw.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_draw.c
+@@ -26,6 +26,7 @@ void kk_prof_render(void *cmd, uint32_t w, uint32_t h, uint32_t cfmt, uint32_t n
+ #include "kosmickrisp/bridge/vk_to_mtl_map.h"
+ 
+ #include "kosmickrisp/libkk/kk_tessellator.h"
++#include "kosmickrisp/libkk/kk_tess_grids.h"
+ 
+ #include "poly/geometry.h"
+ #include "poly/tessellator.h"
+@@ -2162,6 +2163,27 @@ kk_dispatch_compute(mtl_compute_encoder *enc, struct kk_grid grid,
+                                                      local_size);
+ }
+ 
++/* NPS5_KK_TESS_EXACT_GRIDS=1 (nps5 tess-grids, default off; kk_tess_grids.h):
++ * an indirect tessellated draw runs its vertex and control kernels over
++ * exactly the draw's vertices and patches. Without it the indirect grids hold
++ * thread counts where Metal expects threadgroup counts, and an instanced
++ * indirect patch draw gets garbage vertices. The vertex kernel is then
++ * dispatched with dispatchThreadsWithIndirectBuffer: (KK_WORKAROUND_19: its
++ * shader has no threadgroup argument, which only M1/M2 need). */
++static bool
++kk_tess_exact_grids(void)
++{
++   static int on = -1;
++   if (on < 0) {
++      const char *v = getenv("NPS5_KK_TESS_EXACT_GRIDS");
++      on = v != NULL && v[0] == '1' && v[1] == '\0';
++      if (on)
++         fprintf(stderr, "[kk-tess] NPS5_KK_TESS_EXACT_GRIDS=1: indirect "
++                         "tessellated draws use exact compute grids\n");
++   }
++   return on;
++}
++
+ static struct kk_draw_data
+ kk_launch_tess(struct kk_cmd_buffer *cmd, struct kk_draw_data draw)
+ {
+@@ -2185,6 +2207,7 @@ kk_launch_tess(struct kk_cmd_buffer *cmd, struct kk_draw_data draw)
+          .vp = gfx->per_draw_data.vertex_params,
+          .vertex_outputs = vs->info.outputs_written,
+          .tcs_statistic = 0,
++         .exact_grids = kk_tess_exact_grids(),
+       };
+ 
+       if (draw.index.el_size_B) {
+@@ -2202,6 +2225,10 @@ kk_launch_tess(struct kk_cmd_buffer *cmd, struct kk_draw_data draw)
+          kk_grid_indirect(gfx->tess.indirect_ptr.gpu + 1u * grid_stride);
+       grid_tess =
+          kk_grid_indirect(gfx->tess.indirect_ptr.gpu + 2u * grid_stride);
++      if (kk_tess_exact_grids())
++         grid_vs = kk_grid_indirect_local(
++            gfx->per_draw_data.vertex_params +
++            offsetof(struct poly_vertex_params, grid));
+    } else {
+       uint32_t patches = draw.grid.size.x / input_patch_size;
+       grid_vs = grid_tcs = kk_grid_2d(draw.grid.size.x, draw.grid.size.y);
+@@ -2421,6 +2448,15 @@ build_draw_data(struct kk_cmd_buffer *cmd, struct kk_draw_command *data,
+       draw.vertex_offset = draw_cmd.firstVertex;
+    }
+ 
++   /* NPS5_KK_TESS_EXACT_GRIDS: leftover vertices of a patch draw are not run
++    * (kk_tess_grids.h; the indirect setup kernel does the same). */
++   if (!data->indirect && cmd->state.shaders[MESA_SHADER_TESS_EVAL] &&
++       kk_tess_exact_grids()) {
++      draw.grid.size.x = kk_tess_whole_patch_vertices(
++         draw.grid.size.x,
++         cmd->vk.dynamic_graphics_state.ts.patch_control_points, 1);
++   }
++
+    return draw;
+ }
+ 
+diff --git a/src/kosmickrisp/vulkan/meson.build b/src/kosmickrisp/vulkan/meson.build
+index 317d415..00988a7 100644
+--- a/src/kosmickrisp/vulkan/meson.build
++++ b/src/kosmickrisp/vulkan/meson.build
+@@ -223,7 +223,7 @@ devenv.append('VK_DRIVER_FILES', kosmickrisp_icd.full_path())
+ 
+ # nps5 gpusafe: GPU-free unit tests of the pure guard logic (kk_safety_core.h)
+ if with_tests
+-  foreach t : ['kk_safety_test', 'kk_safety_core2_test']
++  foreach t : ['kk_safety_test', 'kk_safety_core2_test', 'kk_tess_grids_test']
+     test(
+       t,
+       executable(t, files('tests/' + t + '.c'), build_by_default : false),
+diff --git a/src/kosmickrisp/vulkan/tests/kk_tess_grids_test.c b/src/kosmickrisp/vulkan/tests/kk_tess_grids_test.c
+new file mode 100644
+index 0000000..851980c
+--- /dev/null
++++ b/src/kosmickrisp/vulkan/tests/kk_tess_grids_test.c
+@@ -0,0 +1,90 @@
++/*
++ * Copyright 2026 nativeps5 contributors
++ * SPDX-License-Identifier: MIT
++ *
++ * nps5 tess-grids: GPU-free test of the compute grids of an indirect
++ * tessellated draw (libkk/kk_tess_grids.h, NPS5_KK_TESS_EXACT_GRIDS).
++ * Synthetic counts only. The GPU side is the nativeps5 repository's
++ * kosmickrisp/tests/tess (vkrecttess).
++ */
++#include <assert.h>
++#include <stdint.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include "../../libkk/kk_tess_grids.h"
++
++#define WG 64u /* KK_POLY_WG_SIZE */
++
++static int failed;
++#define CHECK(c)                                                               \
++   do {                                                                        \
++      if (!(c)) {                                                              \
++         printf("kk_tess_grids_test: FAIL %s:%d: %s\n", __FILE__, __LINE__,    \
++                #c);                                                           \
++         failed++;                                                             \
++      }                                                                        \
++   } while (0)
++
++/* The vertex and control kernels do not bound their thread index: a draw is
++ * right only when they run exactly one thread per vertex and per control
++ * point of every instance. */
++static void
++check_exact(uint32_t count, uint32_t instances, uint32_t in_patch,
++            uint32_t out_patch)
++{
++   uint32_t g[9];
++   /* Leftover vertices are dropped first: instance i then starts at vertex
++    * i * (patches * in_patch), where the control stage looks for it. */
++   uint32_t patches = count / in_patch;
++   count = kk_tess_whole_patch_vertices(count, in_patch, 1);
++   CHECK(count == patches * in_patch);
++   kk_tess_indirect_grids(count, instances, in_patch, out_patch, 1, g);
++   CHECK(kk_tess_indirect_vs_threads(g, 1, WG) == count * instances);
++   CHECK(kk_tess_indirect_tcs_threads(g, out_patch) ==
++         patches * out_patch * instances);
++   CHECK(g[6] == patches * instances && g[7] == 1 && g[8] == 1);
++   CHECK(g[2] == 1 && g[5] == 1);
++}
++
++int
++main(void)
++{
++   /* The rect list of the fault: 3 control points in, 4 out, 16 instances. */
++   check_exact(3, 16, 3, 4);
++   /* One instance, many patches, leftover vertices, other patch sizes. */
++   check_exact(3, 1, 3, 4);
++   check_exact(300, 7, 3, 3);
++   check_exact(4, 16, 3, 4); /* 4 indices of a rect list: one patch */
++   check_exact(32, 5, 16, 16);
++   check_exact(0, 9, 3, 4);
++   check_exact(3, 0, 3, 4);
++
++   /* The grids as they were: the same numbers read as threadgroup counts run
++    * the vertex stage 64 times and the control stage 4 times too wide. This
++    * is what the switch turns off; kept as the default until every title ran
++    * with it. */
++   uint32_t g[9];
++   kk_tess_indirect_grids(3, 16, 3, 4, 0, g);
++   CHECK(kk_tess_indirect_vs_threads(g, 0, WG) == 3 * 16 * WG);
++   CHECK(kk_tess_indirect_tcs_threads(g, 4) == 4 * 4 * 16);
++   CHECK(kk_tess_indirect_vs_threads(g, 0, WG) != 3 * 16);
++   CHECK(g[6] == 16);
++
++   /* Without the switch the count is left alone (4 vertices of a 3-point
++    * patch: instances 4 apart, patches looked up 3 apart). */
++   CHECK(kk_tess_whole_patch_vertices(4, 3, 0) == 4);
++   CHECK(kk_tess_whole_patch_vertices(4, 3, 1) == 3);
++   CHECK(kk_tess_whole_patch_vertices(2, 3, 1) == 0);
++   CHECK(kk_tess_whole_patch_vertices(7, 0, 1) == 7);
++
++   /* A patch size of 0 (no tessellation state) must not divide by zero. */
++   kk_tess_indirect_grids(3, 2, 0, 4, 1, g);
++   CHECK(g[3] == 0 && g[6] == 0);
++
++   if (failed) {
++      printf("kk_tess_grids_test: %d failed\n", failed);
++      return 1;
++   }
++   printf("kk_tess_grids_test: ok\n");
++   return 0;
++}
+-- 
+2.56.0
+
