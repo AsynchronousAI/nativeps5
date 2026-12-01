@@ -198,3 +198,20 @@ Secondary leads from these results (not yet tried or still open):
    per key when the row is validated (`keyguard.py precision-record`): an alias row whose program has another census than the row it copies
    fails until it is re-validated and accepted with a reason, and a mesh row with float arithmetic and no NoContraction always fails. Kyty
    pins the contract itself (precision_spirv_tests + tests/data/precision_census.golden, Kyty branch nps5-one-kyty-v144-precise).
+
+## kyrebind: a pipeline list of another Kyty build or device is not ours until converted (2026-12-01)
+
+1. A list pipeline is replayed only when each stage's module has the recorded descriptor-bindings hash, and it is useful only when
+   its state words and layout signature are, word for word, what this device makes for the draw (the run-time key hashes them).
+   Upstream's ASTRO list failed both: 5,833 of 5,922 pipelines "not published", and the 89 that were built had keys no Apple run asks for.
+2. Bindings follow the build, its codegen words AND the host device: upstream binds constant-only buffers as uniform buffers
+   (needs a device feature KosmicKrisp lacks), and older upstream builds number pixel bindings one lower. State words follow the device:
+   depth clamp / depth-clip struct, depth-bounds test, the colour-write struct and three dynamic states exist only off Apple.
+3. `scripts/nps5lib/kyrebind.py` converts offline, with no guess: bindings from the SPIR-V our build stored in its program cache for
+   the same permutation (`table`), state words in the Apple form, signature rebuilt (`rebind`). Acceptance (`compare`): 290 of the 293
+   records of our own 01.019 harvest whose stages upstream also holds are reproduced exactly (0 as recorded); the 3 others are a vertex
+   stride upstream never recorded. Our own records are a fixed point of the conversion.
+4. A converted list is local (`.rebind.txt` record; writing under games/ needs NPS5_LIST_REBIND_SHIP=1): shipping keys derived from
+   other people's recordings is a USER decision. The table holds for one codegen fingerprint only.
+5. For a game update the pipeline part of our own list carries over even for recompiled shaders (245 pipelines with a recompiled
+   shader exist unchanged in the 01.019 harvest); what is missing there is the shader row (input info, vertex static state), not bindings.
