@@ -278,6 +278,29 @@ class T(unittest.TestCase):
         rc, out = self.run_main(["share", "PPSA00001"])
         self.assertEqual(rc, 1); self.assertEqual([f for f in self.contribs() if f.endswith(".kyplst")], [])
 
+    @unittest.skipUnless(shutil.which("zstd"), "needs the zstd tool")
+    def test_share_repairs_dirty_compute_infos_of_the_players_journals(self):
+        # review 2026-12-01: verify-list refuses dirty compute padding; a player whose journals come from an older build must not have
+        # the contribution deleted for it: share repairs its own list (as merge does) before the proof
+        import kyplst
+        self.journals("a", "S:pixel:9\nM:9\nP:9")
+        dirty = tc.T.dirty_list(None)
+        real = self.runner
+        def runner(cmd, env=None, capture=False):
+            if len(cmd) > 2 and cmd[1] == "merge" and "--producer" in cmd:                 # the player's own list
+                put(cmd[cmd.index("--out") + 1], dirty, "wb"); return (0, "") if capture else 0
+            if len(cmd) > 2 and cmd[1] == "merge":                                          # the union with the shipped list
+                put(cmd[cmd.index("--out") + 1], lst("01.001.000", "S:vertex:1", "S:pixel:2", "S:compute:9", "M:1", "M:2", "M:9", "P:1", "P:2", "P:9")); return (0, "") if capture else 0
+            if len(cmd) > 2 and cmd[1] == "info" and get(cmd[2], "rb")[:8] == kyplst.MAGIC:
+                return (0, "x: 1 bytes\n  title PPSA00001, version 01.001.000, producer p\n  shaders 1 (vertex 0, pixel 0, compute 1; 0 merged)\n"
+                           "  permutations 1, pipelines 1 (0 mesh)\n") if capture else 0
+            return real(cmd, env, capture)
+        self.runner = runner
+        rc, out = self.run_main(["share", "PPSA00001"])
+        self.assertEqual(rc, 0, out); self.assertIn("repaired 1 compute input info", out)
+        fs = [f for f in self.contribs() if f.endswith(".kyplst")]; self.assertEqual(len(fs), 1, out)
+        self.assertEqual(kyplst.check(os.path.join(self.gd, "contrib", fs[0]))["repaired"], 0)
+
     def test_pr_needs_confirmation(self):
         self.journals("a", "S:pixel:9\nM:9\nP:9")
         env = dict(self.env)
