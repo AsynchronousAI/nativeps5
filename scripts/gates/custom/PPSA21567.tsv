@@ -1,0 +1,6 @@
+# custom-Metal-shader floor for the release shadergate (scripts/nps5lib/shadergate.py). COUNTS only: never shader keys or hashes.
+# gpu_class<TAB>route<TAB>min_kernels_matched<TAB>min_pairs_matched<TAB>min_compute_used<TAB>min_gfx_used<TAB>evidence<TAB>reason
+# prepare FAILS below min_kernels/pairs matched; game FAILS below min_compute/gfx override events (kk-mslinject lines) used. Raise only with a better run; never lower without the USER.
+g17@os27	underwater_aerial_garden	68	100	13	57	aeu2_sky 2026-12-01 box 3 M5 (run: 13 compute + 57 gfx override events vs 13 + 51 in the rebind3_sky control on the old lists; matched = listed keys in the deny-fixed list-A4 prepare log: 68 of 79 kernels, 100 of 330 pairs)	ASTRO EU 01.019 with the aeushaders2 rows on the g17 GPU class: fewer means the custom Metal shaders were silently dropped
+g16@os27	underwater_aerial_garden	68	100	0	0	matched counts as g17 (canonical keys are class-independent); used counts pending the laptop M4 load/precompile run (m4-matched-untimed rows)	ASTRO EU 01.019 on g16: matched floor only until the M4 run gives used counts
+g18@os27	underwater_aerial_garden	68	100	0	0	matched counts as g17 (canonical keys); no 01.019 g18 run yet	ASTRO EU 01.019 on g18: matched floor only until an M6 run gives used counts

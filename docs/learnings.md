@@ -198,3 +198,10 @@ Secondary leads from these results (not yet tried or still open):
    per key when the row is validated (`keyguard.py precision-record`): an alias row whose program has another census than the row it copies
    fails until it is re-validated and accepted with a reason, and a mesh row with float arithmetic and no NoContraction always fails. Kyty
    pins the contract itself (precision_spirv_tests + tests/data/precision_census.golden, Kyty branch nps5-one-kyty-v144-precise).
+-  **A recompiled guest needs its deny entry before it is keyed (aeushaders2, 2026-12-01).** ASTRO EU 01.019 recompiled many of the
+   shaders our Metal rows replace, so they have new guest hashes, which were not in fast-math-deny.txt. Under KYTY_GPU_ACCURACY=low those
+   guests got fast-math SPIR-V, and the keys taken from that cache were fast-math keys. Denying the guest afterwards (ovguard requires it)
+   changes the code (kyty_msl_dump output differs with the deny list) and moves the key, so the override would miss on every player's Mac.
+   The order is: map the new guests, add them to the deny list, prepare, then key, validate and time. Of the regenerated 01.019 texts, the
+   base, fix6, xf=117 and perfr+vsperf+xf=24 modes verify and time faster on g17; the vsperf/lsel/vsmodes/xf_3/13/20/21/7 families failed
+   on the fast-math keys (experiments index row aeushaders2).
