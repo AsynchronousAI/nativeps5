@@ -791,6 +791,15 @@ def level_hows(rows, skips=()):
     return {lv: {c: ("both" if len(h) == 2 else next(iter(h))) for c, h in cs.items()} for lv, cs in how.items()}
 
 
+def keys_note(skips):
+    """The launch line that says when the number keys take effect (v1.4.6: a USER playtest read Kyty's "0 shader pairs active" as
+    "the keys do nothing"). Pure."""
+    if skips:
+        return "keys: 4 help, 5 preset, 6-9 categories; %d instant shader-pair rows act at once, the level files at the next level load" % len(skips)
+    return ("keys: 4 help, 5 preset, 6-9 categories; they change the level files, so a change shows when a level is entered again "
+            "(no instant rows ship: Kyty's \"0 shader pairs active\" is expected)")
+
+
 def write_skip_table(path, presets, start, skips=(), rows=()):
     """The table Kyty reads (KYTY_SCENE_SKIP_FILE; atomic). presets = [(name, {cat: keep})] in the preset-key (5) cycle order (full is implicit first),
     start = the launch mask, skips = parsed `drawskip` rows. Lines (tab separated):

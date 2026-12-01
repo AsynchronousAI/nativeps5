@@ -583,6 +583,40 @@ class Profile(unittest.TestCase):
         self.assertEqual(dict(sets["balanced"]), {"flowers": 50, "grass": 50}); self.assertEqual(dict(sets["minimal"]), dict(sets["reduced"]))
         self.assertEqual(sorted(sets["performance"]), ["flowers", "grass", "moss", "other"])
 
+    def test_shipped_key_table_is_not_empty_for_titles_with_category_rows(self):
+        """v1.4.6 GAP (a): the table `nps5 run --scenery-keys on` writes for Kyty (KYTY_SCENE_SKIP_FILE). The USER's 01.019 playtest showed
+        "2 presets, 0 skip rows" and "0 shader pairs active" in every level: `skip` rows come only from `drawskip` profile rows (the
+        instant draw skip), which no title ships, on 01.007 either; the keys work through the level files (entry: the next level load).
+        So the table must carry the preset cycle and a `level` line for every level that has category rows, for every such title, and the
+        01.019 table must cover what the 01.007 one does."""
+        tables = {}
+        for t in sorted(os.listdir(os.path.join(REPO, "games"))):
+            if not os.path.isfile(os.path.join(REPO, "games", t, "game.tsv")): continue
+            catrows = [r for r in (S.parse_row(x) for x in profile_rows(t, "scenery")) if r["cat"]]
+            if not catrows: continue
+            sets = [S.parse_set(x) for x in profile_rows(t, "sceneryset")]
+            skips = [S.parse_skip(x) for x in profile_rows(t, "drawskip")]
+            cycle = [(x["preset"], dict(x["cats"])) for x in sets if x["preset"] in ("balanced", "performance")]   # as run.py
+            with tempfile.TemporaryDirectory() as d:
+                path = os.path.join(d, "live.skip.tsv")
+                S.write_skip_table(path, cycle, {c: 100 for c in S.CATS}, skips, catrows)
+                lines = [l.split("\t") for l in open(path).read().splitlines() if l and not l.startswith("#")]
+            presets = [l[1] for l in lines if l[0] == "preset"]
+            levels = {l[1]: l[2] for l in lines if l[0] == "level"}
+            self.assertEqual(presets, ["balanced", "performance"], t)
+            self.assertEqual(set(levels), {r["level"] for r in catrows}, t)
+            for lv in levels:
+                cats = {r["cat"] for r in catrows if r["level"] == lv}
+                self.assertEqual(levels[lv], ",".join("%s=entry" % c for c in S.CATS if c in cats), (t, lv))   # no drawskip: entry only
+            tables[t] = (presets, levels)
+        self.assertIn("PPSA21564", tables); self.assertIn("PPSA21567", tables)
+        self.assertEqual(tables["PPSA21567"], tables["PPSA21564"])     # 01.019 keys cover the same levels and categories as 01.007
+
+    def test_keys_note_says_when_a_key_takes_effect(self):
+        self.assertIn("a level is entered again", S.keys_note([]))
+        self.assertIn("0 shader pairs active", S.keys_note([]))
+        self.assertIn("2 instant shader-pair rows act at once", S.keys_note([{}, {}]))
+
     def test_keep_word_parser(self):
         good = ["lv", "reduced", "src=" + "a" * 64, "class=bg", "drop=9:" + "b" * 16, "keep=20:" + "c" * 16]
         self.assertEqual(S.parse_row(good)["keeps"], [(20, "c" * 16)])

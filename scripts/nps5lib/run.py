@@ -487,7 +487,7 @@ def scenery_overlay(plan, p, opts, environ, scratch, app0, dry, gpu="kyty"):
         if keys:
             mask = sc.preset_mask(sets, setting)
             _, lines = live.repoint(mask)
-            lines = ["%s: live links for %d files, start mask %s" % (p.id, len(live.items), sc.mask_text(mask))] + live.warnings + lines
+            lines = ["%s: live links for %d files, start mask %s" % (p.id, len(live.items), sc.mask_text(mask)), sc.keys_note(skips)] + live.warnings + lines
             cycle = [(x["preset"], dict(x["cats"])) for x in sets if x["preset"] in ("balanced", "performance")]
             sc.write_skip_table(_scene_paths(sc, scratch, p.id)[1], cycle, {c: mask.get(c, 100) for c in sc.CATS}, skips, catrows)
         else:
