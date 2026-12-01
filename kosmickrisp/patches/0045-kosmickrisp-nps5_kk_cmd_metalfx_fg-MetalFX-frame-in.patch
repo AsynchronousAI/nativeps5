@@ -1,0 +1,637 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: AsynchronousAI <72946059+AsynchronousAI@users.noreply.github.com>
+Date: Sat, 28 Nov 2026 10:15:00 +0000
+Subject: [PATCH] kosmickrisp: nps5_kk_cmd_metalfx_fg: MetalFX frame
+ interpolation and depth/MV prep (macOS 26+)
+
+Adds nps5_kk_cmd_metalfx_prep (depth extraction and MV bias normalization into
+persistent RG16F / R32F snapshot textures) and nps5_kk_cmd_metalfx_fg
+(MTL4FXFrameInterpolator encoding on Metal 4 with optional macOS 27+ camera
+matrices, compiled on the serializer-free mtl_compiler_plain). Adds non-macOS
+stubs and updates mtl_fx.h / kk_cmd_fx.c.
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ src/kosmickrisp/bridge/mtl_fx.h       |  49 ++++++
+ src/kosmickrisp/bridge/mtl_fx.m       | 320 +++++++++++++++++++++++++++++++---
+ src/kosmickrisp/bridge/stubs/mtl_fx.c |  17 ++
+ src/kosmickrisp/vulkan/kk_cmd_fx.c    | 121 +++++++++++++
+ 4 files changed, 485 insertions(+), 22 deletions(-)
+
+diff --git a/src/kosmickrisp/bridge/mtl_fx.h b/src/kosmickrisp/bridge/mtl_fx.h
+index 9d40d7c..abab4b1 100644
+--- a/src/kosmickrisp/bridge/mtl_fx.h
++++ b/src/kosmickrisp/bridge/mtl_fx.h
+@@ -59,4 +59,53 @@ int mtl_fx_scale(mtl_command_buffer *cmd_buf, mtl_device *device,
+                  mtl_fx_resident_fn resident, mtl_fx_resident_fn unresident,
+                  void *resident_ctx);
+ 
++struct mtl_fx_prep_info {
++   mtl_texture *motion;
++   mtl_texture *depth;
++   mtl_texture *color;
++   mtl_texture *dst_motion;
++   mtl_texture *dst_depth;
++   float mv_bias[2];
++   float depth_near;
++   bool depth_from_color_w;
++};
++
++/* Snapshots and normalizes motion (.xy - mv_bias -> RG16F) and depth
++ * (color.w or depth attachment -> R32F) for asynchronous frame interpolation.
++ * Returns 1 when encoded, 0 otherwise. */
++int mtl_fx_prep(mtl_command_buffer *cmd_buf, mtl_device *device,
++                mtl_compiler *compiler, const struct mtl_fx_prep_info *info,
++                mtl_fx_resident_fn resident, void *resident_ctx);
++
++struct mtl_fx_fg_info {
++   mtl_texture *color;
++   mtl_texture *prev_color;
++   mtl_texture *depth;
++   mtl_texture *motion;
++   mtl_texture *ui;
++   mtl_texture *output;
++   uint32_t in_w, in_h;
++   float jitter[2];
++   float mv_scale[2];
++   float delta_time;
++   float near_plane;
++   float far_plane;
++   float fov_deg;
++   float aspect;
++   bool reset;
++   bool depth_reversed;
++   bool ui_composited;
++   bool has_matrices;
++   float world_to_view[16];
++   float view_to_clip[16];
++};
++
++/* Encodes MetalFX frame interpolation (MTL4FXFrameInterpolator) on a Metal 4
++ * command buffer with no open encoder. Returns 1 when encoded, 0 otherwise. */
++int mtl_fx_interpolate(mtl_command_buffer *cmd_buf, mtl_device *device,
++                       mtl_compiler *compiler,
++                       const struct mtl_fx_fg_info *info,
++                       mtl_fx_resident_fn resident,
++                       mtl_fx_resident_fn unresident, void *resident_ctx);
++
+ #endif /* MTL_FX_H */
+diff --git a/src/kosmickrisp/bridge/mtl_fx.m b/src/kosmickrisp/bridge/mtl_fx.m
+index 1f25b66..6d3ac77 100644
+--- a/src/kosmickrisp/bridge/mtl_fx.m
++++ b/src/kosmickrisp/bridge/mtl_fx.m
+@@ -34,9 +34,18 @@ struct fx_entry {
+    bool fresh;
+    uint64_t last_use;
+ };
++#define FG_MAX 8
++struct fg_entry {
++   NSUInteger key[11];
++   id interpolator; /* MTL4FXFrameInterpolator; nil = refused */
++   bool fresh;
++   uint64_t last_use;
++};
+ static uint64_t fx_calls;
+ static struct fx_entry fx_entries[FX_MAX];
+ static unsigned fx_count;
++static struct fg_entry fg_entries[FG_MAX];
++static unsigned fg_count;
+ 
+ static id<MTLBuffer> fx_word;       /* ordering encoder's work */
+ static id<MTLBuffer> fx_constants;  /* motion fix constants, a ring */
+@@ -44,10 +53,11 @@ static unsigned fx_constants_next;
+ #define FX_CONST_SLOTS 256
+ static id<MTLComputePipelineState> fx_mv_pipeline;
+ static id<MTLComputePipelineState> fx_prep_pipeline;
++static id<MTLComputePipelineState> fx_prep_depth_pipeline;
+ static id<MTL4ArgumentTable> fx_mv_table;
+ static bool fx_mv_failed;
+-static id<MTLTexture> fx_textures[12];
+-static uint64_t fx_texture_use[12];
++static id<MTLTexture> fx_textures[16];
++static uint64_t fx_texture_use[16];
+ static unsigned fx_texture_count;
+ 
+ static const char *fx_mv_source =
+@@ -75,6 +85,19 @@ static const char *fx_mv_source =
+    "   float w = color.read(gid).w;\n"
+    "   float d = w > 0.0 ? min(bias.z / w, 1.0) : 0.0;\n"
+    "   depth.write(float4(d, 0.0, 0.0, 0.0), gid);\n"
++   "}\n"
++   "kernel void fx_prep_depth(texture2d<float, access::read> src [[texture(0)]],\n"
++   "                          texture2d<float, access::write> dst [[texture(1)]],\n"
++   "                          texture2d<float, access::read> src_depth [[texture(2)]],\n"
++   "                          texture2d<float, access::write> dst_depth [[texture(3)]],\n"
++   "                          constant float4 &bias [[buffer(0)]],\n"
++   "                          uint2 gid [[thread_position_in_grid]])\n"
++   "{\n"
++   "   if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) return;\n"
++   "   float2 v = src.read(gid).xy - bias.xy;\n"
++   "   dst.write(float4(v, 0.0, 0.0), gid);\n"
++   "   float d = src_depth.read(gid).x;\n"
++   "   dst_depth.write(float4(d, 0.0, 0.0, 0.0), gid);\n"
+    "}\n";
+ 
+ /* An encoder that waits for the queue's earlier work and holds the later
+@@ -119,9 +142,13 @@ fx_mv_init(id<MTLDevice> dev, id<MTL4Compiler> comp,
+       fx_prep_pipeline = [comp newComputePipelineStateWithDescriptor:desc
+                                                  compilerTaskOptions:nil
+                                                                error:&error];
++      fn.name = @"fx_prep_depth";
++      fx_prep_depth_pipeline = [comp newComputePipelineStateWithDescriptor:desc
++                                                       compilerTaskOptions:nil
++                                                                     error:&error];
+       [lib release];
+    }
+-   if (fx_mv_pipeline != nil && fx_prep_pipeline != nil) {
++   if (fx_mv_pipeline != nil && fx_prep_pipeline != nil && fx_prep_depth_pipeline != nil) {
+       MTL4ArgumentTableDescriptor *td = [[MTL4ArgumentTableDescriptor new] autorelease];
+       td.maxTextureBindCount = 4;
+       td.maxBufferBindCount = 1;
+@@ -129,7 +156,8 @@ fx_mv_init(id<MTLDevice> dev, id<MTL4Compiler> comp,
+       fx_constants = [dev newBufferWithLength:FX_CONST_SLOTS * 16
+                                       options:MTLResourceStorageModeShared];
+    }
+-   if (fx_mv_pipeline == nil || fx_prep_pipeline == nil || fx_mv_table == nil || fx_constants == nil) {
++   if (fx_mv_pipeline == nil || fx_prep_pipeline == nil || fx_prep_depth_pipeline == nil ||
++       fx_mv_table == nil || fx_constants == nil) {
+       FX_LOG("prep pass unavailable (%s); motion vectors passed as they are",
+              error ? [error.localizedDescription UTF8String] : "?");
+       fx_mv_failed = true;
+@@ -152,7 +180,7 @@ fx_texture(id<MTLDevice> dev, MTLPixelFormat format, NSUInteger w, NSUInteger h,
+          return fx_textures[i];
+       }
+    }
+-   if (fx_texture_count == 12)
++   if (fx_texture_count == 16)
+       return nil;
+    MTLTextureDescriptor *td =
+       [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format
+@@ -197,6 +225,23 @@ fx_find(const NSUInteger key[11])
+    return e;
+ }
+ 
++static struct fg_entry *
++fg_find(const NSUInteger key[11])
++{
++   for (unsigned i = 0; i < fg_count; i++) {
++      if (!memcmp(fg_entries[i].key, key, sizeof(fg_entries[i].key)))
++         return &fg_entries[i];
++   }
++   if (fg_count == FG_MAX)
++      return NULL;
++   struct fg_entry *e = &fg_entries[fg_count++];
++   memcpy(e->key, key, sizeof(e->key));
++   e->interpolator = nil;
++   e->fresh = true;
++   e->last_use = fx_calls;
++   return e;
++}
++
+ /* Releases what no call used for FX_IDLE calls (refused entries too, so a
+  * table full of loading-screen sizes cannot keep a new size out). */
+ static void
+@@ -215,6 +260,19 @@ fx_sweep(mtl_fx_resident_fn unresident, void *ctx)
+       }
+       fx_entries[i] = fx_entries[--fx_count];
+    }
++   for (unsigned i = 0; i < fg_count;) {
++      if (fx_calls - fg_entries[i].last_use <= FX_IDLE) {
++         i++;
++         continue;
++      }
++      if (fg_entries[i].interpolator != nil) {
++         FX_LOG("releasing the frame interpolator %lux%lu -> %lux%lu (idle)",
++                (unsigned long)fg_entries[i].key[5], (unsigned long)fg_entries[i].key[6],
++                (unsigned long)fg_entries[i].key[9], (unsigned long)fg_entries[i].key[10]);
++         [fg_entries[i].interpolator release];
++      }
++      fg_entries[i] = fg_entries[--fg_count];
++   }
+    for (unsigned i = 0; i < fx_texture_count;) {
+       if (fx_calls - fx_texture_use[i] <= FX_IDLE) {
+          i++;
+@@ -227,6 +285,28 @@ fx_sweep(mtl_fx_resident_fn unresident, void *ctx)
+    }
+ }
+ 
++static void
++fx_blit_output(id<MTL4CommandBuffer> cb, id<MTLTexture> src, id<MTLTexture> dst)
++{
++   id<MTL4ComputeCommandEncoder> ce = [cb computeCommandEncoder];
++   [ce barrierAfterQueueStages:MTLStageAll
++                  beforeStages:MTLStageBlit
++             visibilityOptions:MTL4VisibilityOptionResourceAlias];
++   [ce copyFromTexture:src
++           sourceSlice:0
++           sourceLevel:0
++          sourceOrigin:MTLOriginMake(0, 0, 0)
++            sourceSize:MTLSizeMake(src.width, src.height, 1)
++             toTexture:dst
++      destinationSlice:0
++      destinationLevel:0
++     destinationOrigin:MTLOriginMake(0, 0, 0)];
++   [ce barrierAfterStages:MTLStageBlit
++        beforeQueueStages:MTLStageAll
++        visibilityOptions:MTL4VisibilityOptionResourceAlias];
++   [ce endEncoding];
++}
++
+ static bool
+ fx_usage_ok(const char *name, id<MTLTexture> tex, MTLTextureUsage need)
+ {
+@@ -469,23 +549,7 @@ mtl_fx_scale(mtl_command_buffer *cmd_buf, mtl_device *device,
+       }
+       e->fresh = false;
+       if (out != target) {
+-         id<MTL4ComputeCommandEncoder> ce = [cb computeCommandEncoder];
+-         [ce barrierAfterQueueStages:MTLStageAll
+-                        beforeStages:MTLStageBlit
+-                   visibilityOptions:MTL4VisibilityOptionResourceAlias];
+-         [ce copyFromTexture:out
+-                 sourceSlice:0
+-                 sourceLevel:0
+-                sourceOrigin:MTLOriginMake(0, 0, 0)
+-                  sourceSize:MTLSizeMake(out.width, out.height, 1)
+-                   toTexture:target
+-            destinationSlice:0
+-            destinationLevel:0
+-           destinationOrigin:MTLOriginMake(0, 0, 0)];
+-         [ce barrierAfterStages:MTLStageBlit
+-              beforeQueueStages:MTLStageAll
+-              visibilityOptions:MTL4VisibilityOptionResourceAlias];
+-         [ce endEncoding];
++         fx_blit_output(cb, out, target);
+       } else {
+          fx_order(cb); /* the next pass after the scaler */
+       }
+@@ -493,3 +557,215 @@ mtl_fx_scale(mtl_command_buffer *cmd_buf, mtl_device *device,
+       return 1;
+    }
+ }
++
++int
++mtl_fx_prep(mtl_command_buffer *cmd_buf, mtl_device *device,
++            mtl_compiler *compiler, const struct mtl_fx_prep_info *info,
++            mtl_fx_resident_fn resident, void *resident_ctx)
++{
++   @autoreleasepool {
++      id<MTL4CommandBuffer> cb = (id<MTL4CommandBuffer>)cmd_buf;
++      id<MTLDevice> dev = (id<MTLDevice>)device;
++      id<MTL4Compiler> comp = (id<MTL4Compiler>)mtl_compiler_plain(device, compiler);
++      id<MTLTexture> motion = (id<MTLTexture>)info->motion;
++      id<MTLTexture> depth = (id<MTLTexture>)info->depth;
++      id<MTLTexture> color = (id<MTLTexture>)info->color;
++      id<MTLTexture> dst_mv = (id<MTLTexture>)info->dst_motion;
++      id<MTLTexture> dst_depth = (id<MTLTexture>)info->dst_depth;
++      const bool depth_w = info->depth_from_color_w;
++      if (cb == nil || dev == nil || comp == nil || motion == nil ||
++          dst_mv == nil || dst_depth == nil ||
++          (depth_w ? color == nil : depth == nil))
++         return 0;
++
++      os_unfair_lock_lock(&fx_lock);
++      if (!fx_mv_init(dev, comp, resident, resident_ctx)) {
++         os_unfair_lock_unlock(&fx_lock);
++         return 0;
++      }
++      const unsigned slot = fx_constants_next++ % FX_CONST_SLOTS;
++      float *c = (float *)((char *)fx_constants.contents + slot * 16);
++      c[0] = info->mv_bias[0];
++      c[1] = info->mv_bias[1];
++      c[2] = info->depth_near > 0.0f ? info->depth_near : 0.1f;
++      c[3] = 0.0f;
++      id<MTL4ComputeCommandEncoder> ce = [cb computeCommandEncoder];
++      [ce barrierAfterQueueStages:MTLStageAll
++                     beforeStages:MTLStageDispatch
++                visibilityOptions:MTL4VisibilityOptionResourceAlias];
++      [fx_mv_table setTexture:motion.gpuResourceID atIndex:0];
++      [fx_mv_table setTexture:dst_mv.gpuResourceID atIndex:1];
++      [fx_mv_table setTexture:(depth_w ? color : depth).gpuResourceID atIndex:2];
++      [fx_mv_table setTexture:dst_depth.gpuResourceID atIndex:3];
++      [fx_mv_table setAddress:fx_constants.gpuAddress + slot * 16 atIndex:0];
++      [ce setComputePipelineState:depth_w ? fx_prep_pipeline : fx_prep_depth_pipeline];
++      [ce setArgumentTable:fx_mv_table];
++      [ce dispatchThreads:MTLSizeMake(dst_mv.width, dst_mv.height, 1)
++         threadsPerThreadgroup:MTLSizeMake(8, 8, 1)];
++      [ce barrierAfterStages:MTLStageDispatch
++           beforeQueueStages:MTLStageAll
++           visibilityOptions:MTL4VisibilityOptionResourceAlias];
++      [ce endEncoding];
++      os_unfair_lock_unlock(&fx_lock);
++      return 1;
++   }
++}
++
++int
++mtl_fx_interpolate(mtl_command_buffer *cmd_buf, mtl_device *device,
++                   mtl_compiler *compiler, const struct mtl_fx_fg_info *info,
++                   mtl_fx_resident_fn resident, mtl_fx_resident_fn unresident,
++                   void *resident_ctx)
++{
++   @autoreleasepool {
++      if (@available(macOS 26.0, *)) {
++         id<MTL4CommandBuffer> cb = (id<MTL4CommandBuffer>)cmd_buf;
++         id<MTLDevice> dev = (id<MTLDevice>)device;
++         id<MTL4Compiler> comp = (id<MTL4Compiler>)mtl_compiler_plain(device, compiler);
++         id<MTLTexture> color = (id<MTLTexture>)info->color;
++         id<MTLTexture> prev_color = (id<MTLTexture>)info->prev_color;
++         id<MTLTexture> depth = (id<MTLTexture>)info->depth;
++         id<MTLTexture> motion = (id<MTLTexture>)info->motion;
++         id<MTLTexture> ui = (id<MTLTexture>)info->ui;
++         id<MTLTexture> out = (id<MTLTexture>)info->output;
++         if (cb == nil || dev == nil || comp == nil || color == nil ||
++             prev_color == nil || depth == nil || motion == nil || out == nil)
++            return 0;
++
++         os_unfair_lock_lock(&fx_lock);
++         fx_calls++;
++         fx_sweep(unresident, resident_ctx);
++         if (fx_word == nil) {
++            fx_word = [dev newBufferWithLength:16 options:MTLResourceStorageModePrivate];
++            if (fx_word == nil) {
++               os_unfair_lock_unlock(&fx_lock);
++               return 0;
++            }
++            fx_word.label = @"MetalFX order word";
++            resident(resident_ctx, fx_word);
++         }
++
++         const NSUInteger key[11] = {
++            color.pixelFormat, depth.pixelFormat, motion.pixelFormat,
++            ui != nil ? ui.pixelFormat : 0, out.pixelFormat,
++            depth.width, depth.height, color.width, color.height,
++            out.width, out.height};
++         struct fg_entry *e = fg_find(key);
++         if (e == NULL) {
++            os_unfair_lock_unlock(&fx_lock);
++            return 0;
++         }
++         e->last_use = fx_calls;
++         if (e->fresh && e->interpolator == nil) {
++            if ([MTLFXFrameInterpolatorDescriptor supportsMetal4FX:dev]) {
++               MTLFXFrameInterpolatorDescriptor *d =
++                  [[MTLFXFrameInterpolatorDescriptor new] autorelease];
++               d.colorTextureFormat = color.pixelFormat;
++               d.outputTextureFormat = out.pixelFormat;
++               d.depthTextureFormat = depth.pixelFormat;
++               d.motionTextureFormat = motion.pixelFormat;
++               if (ui != nil)
++                  d.uiTextureFormat = ui.pixelFormat;
++               d.inputWidth = depth.width;
++               d.inputHeight = depth.height;
++               d.outputWidth = out.width;
++               d.outputHeight = out.height;
++               e->interpolator = [d newFrameInterpolatorWithDevice:dev compiler:comp];
++            }
++            if (e->interpolator == nil) {
++               FX_LOG("MetalFX makes no frame interpolator for colour %lu, depth %lu, motion %lu, "
++                      "output %lu, %lux%lu -> %lux%lu",
++                      (unsigned long)color.pixelFormat, (unsigned long)depth.pixelFormat,
++                      (unsigned long)motion.pixelFormat, (unsigned long)out.pixelFormat,
++                      (unsigned long)depth.width, (unsigned long)depth.height,
++                      (unsigned long)out.width, (unsigned long)out.height);
++            } else {
++               FX_LOG("MetalFX frame interpolator %lux%lu (motion/depth %lux%lu), colour %lu, depth %lu, "
++                      "motion %lu, output %lu",
++                      (unsigned long)out.width, (unsigned long)out.height,
++                      (unsigned long)depth.width, (unsigned long)depth.height,
++                      (unsigned long)color.pixelFormat, (unsigned long)depth.pixelFormat,
++                      (unsigned long)motion.pixelFormat, (unsigned long)out.pixelFormat);
++            }
++         }
++         if (e->interpolator == nil) {
++            e->fresh = false;
++            os_unfair_lock_unlock(&fx_lock);
++            return 0;
++         }
++
++         id<MTL4FXFrameInterpolator> fi = e->interpolator;
++         bool usage_ok = ((int)fx_usage_ok("fg.colour", color, fi.colorTextureUsage) &
++                          (int)fx_usage_ok("fg.prev_colour", prev_color, fi.colorTextureUsage) &
++                          (int)fx_usage_ok("fg.depth", depth, fi.depthTextureUsage) &
++                          (int)fx_usage_ok("fg.motion", motion, fi.motionTextureUsage)) != 0;
++         if (ui != nil)
++            usage_ok = usage_ok && fx_usage_ok("fg.ui", ui, fi.uiTextureUsage);
++
++         id<MTLTexture> target = out;
++         const MTLTextureUsage out_usage = fi.outputTextureUsage;
++         if (usage_ok && (out.usage & out_usage) != out_usage) {
++            out = fx_texture(dev, target.pixelFormat, target.width, target.height,
++                             out_usage | MTLTextureUsageShaderRead,
++                             @"MetalFX FG output", resident, resident_ctx);
++            if (e->fresh)
++               FX_LOG("fg output usage 0x%lx lacks 0x%lx: interpolating into a bridge texture, then a copy",
++                      (unsigned long)target.usage, (unsigned long)out_usage);
++            usage_ok = out != nil;
++         }
++         if (!usage_ok) {
++            [e->interpolator release];
++            e->interpolator = nil;
++            e->fresh = false;
++            os_unfair_lock_unlock(&fx_lock);
++            return 0;
++         }
++
++         fx_order(cb);
++         fi.colorTexture = color;
++         fi.prevColorTexture = prev_color;
++         fi.depthTexture = depth;
++         fi.motionTexture = motion;
++         fi.uiTexture = ui;
++         fi.uiTextureComposited = ui != nil ? (info->ui_composited ? YES : NO) : NO;
++         fi.outputTexture = out;
++         fi.motionVectorScaleX = info->mv_scale[0];
++         fi.motionVectorScaleY = info->mv_scale[1];
++         fi.jitterOffsetX = info->jitter[0];
++         fi.jitterOffsetY = info->jitter[1];
++         fi.deltaTime = info->delta_time > 0.0f ? info->delta_time : (1.0f / 30.0f);
++         fi.nearPlane = info->near_plane > 0.0f ? info->near_plane : 0.1f;
++         fi.farPlane = info->far_plane > fi.nearPlane ? info->far_plane : 1000.0f;
++         fi.fieldOfView = info->fov_deg > 1.0f && info->fov_deg < 179.0f ? info->fov_deg : 60.0f;
++         fi.aspectRatio = info->aspect > 0.0f ? info->aspect
++                                              : ((float)out.width / (float)out.height);
++         fi.depthReversed = info->depth_reversed ? YES : NO;
++         fi.shouldResetHistory = info->reset || e->fresh;
++         if (@available(macOS 27.0, *)) {
++            if (info->has_matrices) {
++               simd_float4x4 w2v, v2c;
++               memcpy(&w2v, info->world_to_view, sizeof(w2v));
++               memcpy(&v2c, info->view_to_clip, sizeof(v2c));
++               fi.worldToViewMatrix = w2v;
++               fi.viewToClipMatrix = v2c;
++            }
++         }
++         [fi encodeToCommandBuffer:cb];
++         fi.colorTexture = nil;
++         fi.prevColorTexture = nil;
++         fi.depthTexture = nil;
++         fi.motionTexture = nil;
++         fi.uiTexture = nil;
++         fi.outputTexture = nil;
++         e->fresh = false;
++         if (out != target) {
++            fx_blit_output(cb, out, target);
++         } else {
++            fx_order(cb);
++         }
++         os_unfair_lock_unlock(&fx_lock);
++         return 1;
++      }
++      return 0;
++   }
++}
+diff --git a/src/kosmickrisp/bridge/stubs/mtl_fx.c b/src/kosmickrisp/bridge/stubs/mtl_fx.c
+index 0942524..b07f911 100644
+--- a/src/kosmickrisp/bridge/stubs/mtl_fx.c
++++ b/src/kosmickrisp/bridge/stubs/mtl_fx.c
+@@ -12,3 +12,20 @@ mtl_fx_scale(mtl_command_buffer *cmd_buf, mtl_device *device,
+ {
+    return 0;
+ }
++
++int
++mtl_fx_prep(mtl_command_buffer *cmd_buf, mtl_device *device,
++            mtl_compiler *compiler, const struct mtl_fx_prep_info *info,
++            mtl_fx_resident_fn resident, void *resident_ctx)
++{
++   return 0;
++}
++
++int
++mtl_fx_interpolate(mtl_command_buffer *cmd_buf, mtl_device *device,
++                   mtl_compiler *compiler, const struct mtl_fx_fg_info *info,
++                   mtl_fx_resident_fn resident, mtl_fx_resident_fn unresident,
++                   void *resident_ctx)
++{
++   return 0;
++}
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_fx.c b/src/kosmickrisp/vulkan/kk_cmd_fx.c
+index 07121fe..9e66276 100644
+--- a/src/kosmickrisp/vulkan/kk_cmd_fx.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_fx.c
+@@ -89,3 +89,124 @@ nps5_kk_cmd_metalfx(VkCommandBuffer vk_cmd,
+                        dev->mtl_compiler_handle, &fx, kk_fx_resident,
+                        kk_fx_unresident, dev);
+ }
++
++struct nps5_kk_metalfx_prep_info {
++   uint32_t size; /* sizeof(struct nps5_kk_metalfx_prep_info) */
++   VkImage motion, depth, color, dst_motion, dst_depth;
++   float mv_bias[2];
++   float depth_near;
++   uint32_t depth_mode; /* 0 depth image; 1 colour.w = linear view depth */
++};
++
++__attribute__((visibility("default"))) int
++nps5_kk_cmd_metalfx_prep(VkCommandBuffer vk_cmd,
++                         const struct nps5_kk_metalfx_prep_info *info);
++
++__attribute__((visibility("default"))) int
++nps5_kk_cmd_metalfx_prep(VkCommandBuffer vk_cmd,
++                         const struct nps5_kk_metalfx_prep_info *info)
++{
++   VK_FROM_HANDLE(kk_cmd_buffer, cmd, vk_cmd);
++   if (cmd == NULL || info == NULL || info->size != sizeof(*info) ||
++       !cmd->one_time_submit || cmd->metal.cmd_buf == NULL)
++      return 0;
++
++   VK_FROM_HANDLE(kk_image, motion, info->motion);
++   VK_FROM_HANDLE(kk_image, depth, info->depth);
++   VK_FROM_HANDLE(kk_image, color, info->color);
++   VK_FROM_HANDLE(kk_image, dst_motion, info->dst_motion);
++   VK_FROM_HANDLE(kk_image, dst_depth, info->dst_depth);
++   struct kk_device *dev = kk_cmd_buffer_device(cmd);
++   if (motion == NULL || dst_motion == NULL || dst_depth == NULL)
++      return 0;
++
++   const struct mtl_fx_prep_info prep = {
++      .motion = motion->planes[0].mtl_handle,
++      .depth = depth ? depth->planes[0].mtl_handle : NULL,
++      .color = color ? color->planes[0].mtl_handle : NULL,
++      .dst_motion = dst_motion->planes[0].mtl_handle,
++      .dst_depth = dst_depth->planes[0].mtl_handle,
++      .mv_bias = {info->mv_bias[0], info->mv_bias[1]},
++      .depth_near = info->depth_near,
++      .depth_from_color_w = info->depth_mode == 1,
++   };
++
++   cs_end(cmd);
++   return mtl_fx_prep(cmd->metal.cmd_buf, dev->mtl_handle,
++                      dev->mtl_compiler_handle, &prep, kk_fx_resident, dev);
++}
++
++struct nps5_kk_metalfx_fg_info {
++   uint32_t size; /* sizeof(struct nps5_kk_metalfx_fg_info) */
++   VkImage color, prev_color, depth, motion, ui, output;
++   uint32_t in_w, in_h;
++   float jitter[2];
++   float mv_scale[2];
++   float delta_time;
++   float near_plane;
++   float far_plane;
++   float fov_deg;
++   float aspect;
++   uint32_t reset;
++   uint32_t depth_reversed;
++   uint32_t ui_composited;
++   uint32_t has_matrices;
++   float world_to_view[16];
++   float view_to_clip[16];
++};
++
++__attribute__((visibility("default"))) int
++nps5_kk_cmd_metalfx_fg(VkCommandBuffer vk_cmd,
++                       const struct nps5_kk_metalfx_fg_info *info);
++
++__attribute__((visibility("default"))) int
++nps5_kk_cmd_metalfx_fg(VkCommandBuffer vk_cmd,
++                       const struct nps5_kk_metalfx_fg_info *info)
++{
++   VK_FROM_HANDLE(kk_cmd_buffer, cmd, vk_cmd);
++   if (cmd == NULL || info == NULL || info->size != sizeof(*info) ||
++       !cmd->one_time_submit || cmd->metal.cmd_buf == NULL)
++      return 0;
++
++   VK_FROM_HANDLE(kk_image, color, info->color);
++   VK_FROM_HANDLE(kk_image, prev_color, info->prev_color);
++   VK_FROM_HANDLE(kk_image, depth, info->depth);
++   VK_FROM_HANDLE(kk_image, motion, info->motion);
++   VK_FROM_HANDLE(kk_image, ui, info->ui);
++   VK_FROM_HANDLE(kk_image, output, info->output);
++   struct kk_device *dev = kk_cmd_buffer_device(cmd);
++   if (color == NULL || prev_color == NULL || depth == NULL ||
++       motion == NULL || output == NULL)
++      return 0;
++
++   struct mtl_fx_fg_info fg = {
++      .color = color->planes[0].mtl_handle,
++      .prev_color = prev_color->planes[0].mtl_handle,
++      .depth = depth->planes[0].mtl_handle,
++      .motion = motion->planes[0].mtl_handle,
++      .ui = ui ? ui->planes[0].mtl_handle : NULL,
++      .output = output->planes[0].mtl_handle,
++      .in_w = info->in_w,
++      .in_h = info->in_h,
++      .jitter = {info->jitter[0], info->jitter[1]},
++      .mv_scale = {info->mv_scale[0], info->mv_scale[1]},
++      .delta_time = info->delta_time,
++      .near_plane = info->near_plane,
++      .far_plane = info->far_plane,
++      .fov_deg = info->fov_deg,
++      .aspect = info->aspect,
++      .reset = info->reset != 0,
++      .depth_reversed = info->depth_reversed != 0,
++      .ui_composited = info->ui_composited != 0,
++      .has_matrices = info->has_matrices != 0,
++   };
++   if (fg.has_matrices) {
++      memcpy(fg.world_to_view, info->world_to_view, sizeof(fg.world_to_view));
++      memcpy(fg.view_to_clip, info->view_to_clip, sizeof(fg.view_to_clip));
++   }
++
++   cs_end(cmd);
++   return mtl_fx_interpolate(cmd->metal.cmd_buf, dev->mtl_handle,
++                             dev->mtl_compiler_handle, &fg, kk_fx_resident,
++                             kk_fx_unresident, dev);
++}
