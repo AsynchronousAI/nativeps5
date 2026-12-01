@@ -46,6 +46,7 @@ REPO = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 import run as runmod  # noqa: E402
 import metal as metalmod  # noqa: E402
+import kyplst as kyplstmod  # noqa: E402
 
 STALL_MS = 250.0
 # v14prep: the driver cache file cap the replay limit is sized for. Kyty discards a driver cache above KYTY_DRIVER_CACHE_MAX_MB (its
@@ -601,6 +602,26 @@ def recordings(ctx, extra):
     return [d for d in out if os.path.isfile(os.path.join(d, ctx.tid + ".pipelines.journal")) and os.path.isfile(os.path.join(d, ctx.tid + ".shaders.journal"))]
 
 
+def repair_compute_infos(path):
+    """A merged candidate's compute input infos must derive the static key each entry was recorded with (kyplst.py: dirty padding of
+    lists recorded before async_compute / dispatch_dimensions_indirect existed). Every merge input can bring such entries back (an old
+    list, a retargeted one, an upstream list), and the replay then builds keys no dispatch asks for while the game compiles the real
+    ones live in every start (astroeu 2026-12-01: PPSA21567's list, 61 entries, 10 permutations compiled at each start). Repaired in
+    place; -> the kyplst stats, or None for a file that is not a KYPLST1 list (fake tools in tests)."""
+    with open(path, "rb") as f:
+        if f.read(len(kyplstmod.MAGIC)) != kyplstmod.MAGIC:
+            return None
+    try:
+        st = kyplstmod.check(path)
+        if st["repaired"]:
+            st = kyplstmod.fix(path, path)
+    except (OSError, kyplstmod.FormatError) as e:
+        raise CacheError("%s: compute input infos could not be checked (%s); the candidate is NOT adopted" % (path, e))
+    if st["repaired"]:
+        print("kyplst: repaired %d compute input info(s) whose padding derived another key (%s)" % (st["repaired"], kyplstmod._line(st)))
+    return st
+
+
 def cmd_merge(ctx, o, runner):
     if o["contrib"]:
         return cmd_merge_contrib(ctx, o, runner)
@@ -624,6 +645,7 @@ def cmd_merge(ctx, o, runner):
     r = runner([tool, "merge", "--out", cand] + lists, env=ctx.environ, capture=True)
     if r[0] != 0:
         raise CacheError("merge failed:\n%s" % r[1])
+    repair_compute_infos(cand)
     cand_info = runner([tool, "info", cand], env=ctx.environ, capture=True)[1]
     new = parse_info(cand_info)
     old = parse_info(runner([tool, "info", ctx.list_path], env=ctx.environ, capture=True)[1]) if os.path.isfile(ctx.list_path) else {}
@@ -832,6 +854,7 @@ def cmd_merge_contrib(ctx, o, runner):
     rc, text = runner([tool, "merge", "--out", out, ctx.list_path] + [g[0] for g in good], env=ctx.environ, capture=True)
     if rc != 0:
         raise CacheError("merge failed: %s" % scrub(text.strip()[-300:], ctx.environ))
+    repair_compute_infos(out)
     ui = parse_info(runner([tool, "info", out], env=ctx.environ, capture=True)[1])
     print("folded %d contribution(s) into %s %s\n  before: %s\n  after:  %s\n  gained: %s" % (
         len(good), ui.get("title"), ui.get("version"), stage_summary(si), stage_summary(ui), stage_summary(new_counts(si, ui))))
@@ -858,6 +881,17 @@ def cmd_verify_list(ctx, o, runner):
     if not os.path.isfile(lst):
         raise CacheError("no list %s" % lst, 2)
     tool = tool_path(ctx)
+    with open(lst, "rb") as f:
+        is_kyplst = f.read(len(kyplstmod.MAGIC)) == kyplstmod.MAGIC
+    if is_kyplst:
+        try:
+            st = kyplstmod.check(lst)
+        except (OSError, kyplstmod.FormatError) as e:
+            print("verify-list: compute input infos could not be checked (%s); do not commit this list" % e); return 1
+        if st["repaired"]:
+            print("verify-list: %d compute input info(s) derive another key than recorded (%s); run `python3 -I scripts/nps5lib/kyplst.py fix "
+                  "LIST LIST` (nps5 cache merge does it); do not commit this list" % (st["repaired"], kyplstmod._line(st)))
+            return 1
     before = parse_info(runner([tool, "info", ctx.list_path], env=ctx.environ, capture=True)[1]) if os.path.isfile(ctx.list_path) and lst != ctx.list_path else {}
     r = runner([tool, "check", lst, "--game", app0_of(ctx)], env=ctx.environ, capture=True)
     print(scrub(r[1].strip().splitlines()[-1], ctx.environ) if r[1].strip() else "check: (no output)")

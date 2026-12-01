@@ -1172,6 +1172,46 @@ class T(unittest.TestCase):
         rc, out, _ = self.run_main(["merge", "PPSA00001", "--from", rec, "--write"])
         self.assertEqual(rc, 0); self.assertFalse(os.path.exists(vp)); self.assertEqual(open(self.ctx().list_path).read().strip(), "3 4 5")
 
+    # astroeu 2026-12-01: the PPSA21567 list came out of a retarget + merge with 61 compute entries whose padding derived another key; the
+    # replay built keys no dispatch asks for and the game compiled the same 10 permutations live at every start. merge repairs them.
+    def dirty_list(self):
+        import struct, kyplst
+        info = bytearray(96); info[74] = 0xc9                                   # junk where dispatch_dimensions_indirect now sits
+        key = (14, 64 | (0xc0 << 8), 32, 1, 0, 0, 0, 64, 1, 1, 0, 1, 0, 0)    # recorded: word 6 = 0 (no async, not indirect)
+        sh = struct.pack("<IQIQQQQIQQQ", 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0) + struct.pack("<IBQIIIB", 4, 2, 0x1234, 16, 64, 0, 0)
+        sh += struct.pack("<I", len(key)) + struct.pack("<%dI" % len(key), *key) + struct.pack("<I", 96) + bytes(info)
+        secs = [dict(id=3, flags=1, raw=struct.pack("<I", 1) + sh, stored=None, hash=None)]
+        return kyplst.write_sections(2, secs, changed={3})
+
+    @unittest.skipUnless(shutil.which("zstd"), "needs the zstd tool")
+    def test_merge_repairs_dirty_compute_infos_of_the_candidate(self):
+        import kyplst
+        dirty = os.path.join(self.tmp, "dirty.kyplst"); open(dirty, "wb").write(self.dirty_list())
+        self.assertEqual(kyplst.check(dirty)["repaired"], 1)
+        rec = os.path.join(self.tmp, "myrec"); os.makedirs(rec)
+        for n in ("pipelines", "shaders"): open(os.path.join(rec, "PPSA00001.%s.journal" % n), "w").write("j")
+        def runner(cmd, env=None, capture=False):
+            if len(cmd) > 1 and cmd[1] == "merge":
+                shutil.copyfile(dirty, cmd[cmd.index("--out") + 1]); return (0, "") if capture else 0
+            if len(cmd) > 1 and cmd[1] == "info": return (0, "  shaders 1; permutations 0, pipelines 0\n") if capture else 0
+            return cache.default_runner(cmd, env, capture)
+        rc, out, err = self.run_main(["merge", "PPSA00001", "--from", rec, "--write"], runner)
+        self.assertEqual(rc, 0, err); self.assertIn("repaired 1 compute input info", out)
+        self.assertEqual(kyplst.check(self.ctx().list_path)["repaired"], 0)       # the adopted list derives its recorded keys
+        rc, out, _ = self.run_main(["verify-list", "PPSA00001"], lambda cmd, env=None, capture=False: (0, "check: ok\n") if capture else 0)
+        self.assertNotIn("derive another key", out)
+
+    @unittest.skipUnless(shutil.which("zstd"), "needs the zstd tool")
+    def test_verify_list_refuses_dirty_compute_infos(self):
+        open(self.ctx().list_path, "wb").write(self.dirty_list())
+        calls = []
+        rc, out, _ = self.run_main(["verify-list", "PPSA00001"], lambda cmd, env=None, capture=False: (calls.append(cmd), (0, "") if capture else 0)[1])
+        self.assertEqual(rc, 1); self.assertIn("derive another key than recorded", out); self.assertEqual(calls, [])
+
+    def test_merge_leaves_non_kyplst_candidates_alone(self):
+        p = os.path.join(self.tmp, "x.kyplst"); open(p, "w").write("3 4 5\n")
+        self.assertIsNone(cache.repair_compute_infos(p)); self.assertEqual(open(p).read(), "3 4 5\n")
+
     def test_merge_without_recordings_says_so(self):
         rc, _, err = self.run_main(["merge", "PPSA00001"])
         self.assertEqual(rc, 1); self.assertIn("no recordings", err)
