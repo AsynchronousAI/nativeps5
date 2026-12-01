@@ -7,8 +7,8 @@ whatever the padding held (0xc9, 0xeb, 0x2b ...). Kyty's list loader (NormalizeL
 those bytes; ShaderSanitizeStoredInputInfo repairs async_compute only, so a garbage indirect byte made a key no dispatch ever asks for
 (key word 6 = garbage << 2). The prepare then built that key and never the recorded one: in ASTRO's list 70 compute sources (49 program
 keys, 76 permutations, the 8 "not published" software-RT permutations among them) were compiled live in game, and their Metal kernels were
-"not in programs.bin". The fix is in the data: a padding byte that is not 0/1 is set from the key the entry was recorded with (word 6:
-bit 1 async, bit 2 indirect), so the loader derives exactly that key again. No Kyty change, so the codegen fingerprint is untouched.
+"not in programs.bin". The fix is in the data: a padding byte that differs from the key the entry was recorded with (word 6: bit 1
+async, bit 2 indirect; a junk 0x01 where the key says 0 counts too) is set from that key, so the loader derives exactly that key again. No Kyty change, so the codegen fingerprint is untouched.
 
 Layout table (one row per stored compute input info size; an unknown size is left alone and reported):
     96 bytes: async_compute at 73, dispatch_dimensions_indirect at 74; static key word 6 = thread dims | async << 1 | indirect << 2.
@@ -268,15 +268,16 @@ def scan(raw, repair=False):
             continue
         a, d = COMPUTE_LAYOUTS[size]
         want = {a: (flags >> 1) & 1, d: (flags >> 2) & 1}
-        dirty = any(buf[off + o] not in (0, 1) for o in want)
+        # A byte is dirty whenever it differs from the recorded bit, not only when it is outside 0/1: a junk 0x01 where the key says 0
+        # derives bit 1 / bit 2 just as 0xc9 does (Kyty reads async as byte == 1 and the indirect byte as is). SAROS' list had 19 such.
+        dirty = any(buf[off + o] != v for o, v in want.items())
         if not dirty:
             st["clean"] += 1
             continue
         st["repaired"] += 1
         if repair:
             for o, v in want.items():
-                if buf[off + o] not in (0, 1):
-                    buf[off + o] = v
+                buf[off + o] = v
     return bytes(buf), st
 
 

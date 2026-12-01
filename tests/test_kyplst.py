@@ -73,6 +73,27 @@ class Scan(unittest.TestCase):
         self.assertEqual([(out[o + 73], out[o + 74]) for o, _ in infos], [(0, 0), (1, 0), (0, 0)])
         self.assertEqual(K.scan(out)[1]["repaired"], 0)
 
+    def test_junk_one_where_the_key_says_zero_is_dirty(self):
+        # review 2026-12-01: a junk byte of exactly 0x01 passed as clean (SAROS: 19 entries, word 6 = 2 with indirect byte 1 derive 6)
+        raw = shaders_section([shader(4, words(2), compute_info(async_byte=1, indirect_byte=1)),
+                               shader(4, words(0), compute_info(async_byte=1)),
+                               shader(4, words(4), compute_info(indirect_byte=0))])    # recorded indirect, byte lost
+        out, st = K.scan(raw, repair=True)
+        self.assertEqual((st["clean"], st["repaired"]), (0, 3))
+        infos = [o for _i, _s, _h, _w, o, _n in K.compute_infos(out)]
+        self.assertEqual([(out[o + 73], out[o + 74]) for o in infos], [(1, 0), (0, 0), (0, 1)])
+
+    def test_repair_is_idempotent_and_derives_every_recorded_key(self):
+        items = [shader(4, words(f), compute_info(async_byte=a, indirect_byte=d)) for f in range(8) for a in (0, 1, 0x2b) for d in (0, 1, 0xc9)]
+        raw = shaders_section(items)
+        once, st1 = K.scan(raw, repair=True)
+        twice, st2 = K.scan(once, repair=True)
+        self.assertEqual(once, twice)
+        self.assertEqual((st2["repaired"], st2["clean"]), (0, len(items)))
+        for _i, _s, _h, w, o, _n in K.compute_infos(once):                     # the loader's derivation: async = byte == 1, indirect as is
+            self.assertEqual(((once[o + 73] == 1) << 1) | (once[o + 74] << 2), w[6] & 6)
+        self.assertEqual(st1["repaired"] + st1["clean"], len(items))
+
     def test_only_padding_bytes_change(self):
         raw = shaders_section([shader(4, words(0), compute_info(indirect_byte=0xc9))])
         out, _ = K.scan(raw, repair=True)

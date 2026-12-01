@@ -744,6 +744,9 @@ def cmd_share(ctx, o, runner):
     rc, text = runner([tool, "merge", "--out", mine, "--producer", producer] + exp, env=ctx.environ, capture=True)
     if rc != 0:
         raise CacheError("merge of your journals failed: %s" % scrub(text.strip().splitlines()[-1] if text.strip() else "?", ctx.environ))
+    # journals recorded by an older build carry dirty compute padding; verify-list below refuses such a list, so the player's own
+    # contribution would be deleted for a defect the merge path repairs (review 2026-12-01): repair it here as well
+    repair_compute_infos(mine)
     mi = parse_info(runner([tool, "info", mine], env=ctx.environ, capture=True)[1])
     shipped = os.path.isfile(ctx.list_path)
     si = parse_info(runner([tool, "info", ctx.list_path], env=ctx.environ, capture=True)[1]) if shipped else {}
