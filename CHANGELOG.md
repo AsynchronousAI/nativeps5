@@ -5,7 +5,7 @@ pinned commits are in [components.lock](components.lock).
 
 ## Unreleased (v1.4.6)
 
-- **ASTRO BOT: 18 custom Metal shader rows removed (8 shader texts).** Their outputs differed from KosmicKrisp in 1 to 19 of 8192 words on recorded level inputs on both M6 test machines. The rows were added after the v1.4 ship gate ran. KosmicKrisp own shaders are used for these pairs again. List 530 -> 512 graphics rows.
+- **ASTRO BOT: 6 custom Metal shader rows removed (2 shader texts).** Their outputs differed from KosmicKrisp in up to 19 of 8192 words on recorded level inputs on both M6 test machines (in 1 lane by more than 2 stored units for one text, in 14 for the other). KosmicKrisp own shaders are used for these pairs again. 12 further rows that the same check flagged (6 shader texts) stay, labelled `outprec:1` (no lane beyond 1 stored unit) or `outprec:2` (no lane beyond 2). List 530 -> 524 graphics rows.
 
 ## v1.4.5
 

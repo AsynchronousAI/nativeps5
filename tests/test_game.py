@@ -444,6 +444,18 @@ class AstroPairRowTests(unittest.TestCase):
         self.assertEqual(by["001316dd"][9], by["40a5c3f4"][9])               # same twin class and same program digests as its source
         self.assertEqual(by["001316dd"][7:9], by["40a5c3f4"][7:9])
 
+    def test_shipgate_readmit_1201_outprec_labels(self):
+        """USER 2026-12-01: 52118121 and baac0e29 rows (<= 1 stored unit on every level profile) ship as outprec:1, d5159d49 (1 lane beyond 1 unit on one p7 profile, none beyond 2) as outprec:2; 70e345eb and f36e436c stay out (valfix_dropped.tsv)."""
+        rows = self.rows()
+        want = {"52118121e0953070": ("outprec:1", 4), "baac0e290c28c4f6": ("outprec:1", 4), "d5159d49442567cc": ("outprec:2", 4)}
+        for vs, (rule, n) in want.items():
+            got = [r for r in rows if r[5] == vs and r[6][:8] in ("abc1761f", "99dcbb7f", "7466e026", "cba0d16c") and ("vregion" in r[15] or "lsel" in r[15])
+                   and r[16] in ("g16", "g18") and r[17] == rule]
+            self.assertEqual(len(got), n, vs)
+        for vs in ("70e345eb9d6cb92c",):
+            self.assertFalse([r for r in rows if r[5] == vs and r[6][:8] in ("abc1761f", "99dcbb7f")])
+        self.assertFalse([r for r in rows if r[5] == "f36e436c020af866" and r[6][:8] == "3b412d66"])
+
     def test_g17_macos27_decisions(self):
         """USER 2026-11-27 (g17 on 26A428): eb9f0e4b/0d7ff969 g17 rows are outprec:1, no g17 row of fc219b57 44b67584 / fd2dd3e1 is shipped."""
         for r in self.rows():
@@ -469,12 +481,12 @@ class AstroPairRowTests(unittest.TestCase):
         self.assertRegex(emitter[1], r"^[0-9a-f]{40}$")
         rows = self.rows()
         vr = [r for r in rows if "vregion" in r[15].split("+") and "pendval" not in r[14] and "rekey-" not in r[14]]   # folfix2 alias rows: AstroPairAliasRowTests
-        self.assertEqual({c: sum(1 for r in vr if r[16] == c) for c in ("g16", "g17", "g18")}, {"g16": 7, "g17": 1, "g18": 12})  # 2026-12-01 shipgate drop: 10 vregion rows out (level-profile FAIL); before:  # 30 rows (g18 incl. 2301c3b7/efe411f8 after 6 timings); the vsmodes (deb14f6d) rows have no vregion token
+        self.assertEqual({c: sum(1 for r in vr if r[16] == c) for c in ("g16", "g17", "g18")}, {"g16": 10, "g17": 1, "g18": 15})  # 2026-12-01 shipgate: 4 vregion rows out (70e345eb, f36e436c), 6 re-admitted; before:  # 30 rows (g18 incl. 2301c3b7/efe411f8 after 6 timings); the vsmodes (deb14f6d) rows have no vregion token
         self.assertIn(("g17", "713f3ea8c4014632", "6200c07426976d4f"), {(r[16], r[5], r[6]) for r in vr})
         for r in vr:
             self.assertEqual(r[18], "faster"); self.assertLess(float(r[19]), 1.0)
             self.assertEqual(r[15], "fix6+vsmodes+vregion")
-            self.assertIn(r[17], ("exact", "outprec:1"))
+            self.assertIn(r[17], ("exact", "outprec:1", "outprec:2"))   # outprec:2: d5159d49 (2026-12-01)
             self.assertRegex(r[7] + r[8], r"^[0-9a-f]{128}$")
             self.assertEqual([x for x in rows if (x[5], x[6]) == (r[5], r[6]) and x[16] in (r[16], "*")], [r])
         guests = [l.split("\t") for l in open(os.path.join(d, "metal-guests.tsv")).read().splitlines() if "\t" in l]
@@ -493,7 +505,7 @@ class AstroPairRowTests(unittest.TestCase):
         """valfix: no row may carry the text of a row removed after the level-profile check (hashes in tests/data/valfix_dropped.tsv)."""
         p = os.path.join(HERE, "data", "valfix_dropped.tsv")
         gone = {tuple(l.split("\t")[2:4]) for l in open(p).read().splitlines() if l and not l.startswith("#")}
-        self.assertEqual(len(gone), 125)      # 117 + 8 texts of the 2026-12-01 shipgate drop
+        self.assertEqual(len(gone), 119)      # 117 + 8 texts of the 2026-12-01 shipgate drop - 6 texts re-admitted the same day (USER OK)
         for r in self.rows():
             self.assertNotIn((r[7], r[8]), gone)
 
@@ -502,7 +514,7 @@ class AstroPairRowTests(unittest.TestCase):
         p = os.path.join(HERE, "data", "valfix_dropped.tsv")
         sg = [l.split("\t") for l in open(p).read().splitlines() if l and not l.startswith("#")]
         sg = [r for r in sg if r[6] == "SHIPGATE"]
-        self.assertEqual(len({(r[2], r[3]) for r in sg}), 40)      # 32 (v1.4 fin2) + 8 (2026-12-01: 6 failing pairs, 18 rows with their alias rows)
+        self.assertEqual(len({(r[2], r[3]) for r in sg}), 34)      # 32 (v1.4 fin2) + 2 (2026-12-01: the 6 failing pairs, 4 re-admitted as outprec the same day: 70e345eb, f36e436c stay)
         shipped = {(r[7], r[8]) for r in self.rows()}
         for r in sg:
             self.assertNotIn((r[2], r[3]), shipped)
@@ -741,14 +753,14 @@ class AstroPairAliasRowTests(unittest.TestCase):
         fs_only = [r for r in al if r[5].startswith(tok(r)[0])]
         mesh = [r for r in al if r[9].startswith("mesh")]
         al, fs_only = [r for r in al if r not in mesh], [r for r in fs_only if r not in mesh]
-        self.assertEqual((len(al), len(fs_only)), (91, 79))      # 97 / 85 less the 6 alias rows of the 2026-12-01 shipgate drop;      # rekeymerge: 107 - 11 dropped, 383alias: one of them (383bf9ae/001316dd g16) restored under outprec:1
+        self.assertEqual((len(al), len(fs_only)), (95, 83))      # 97 / 85 less the 2 alias rows of 70e345eb that stay dropped (2026-12-01);      # rekeymerge: 107 - 11 dropped, 383alias: one of them (383bf9ae/001316dd g16) restored under outprec:1
         for r in fs_only:
             self.assertFalse(r[6].startswith(tok(r)[1]), r[6])
         by_cls = {}
         for r in al:
             by_cls[r[16]] = by_cls.get(r[16], 0) + 1
-        self.assertEqual(by_cls, {"*": 5, "g16": 50, "g17": 5, "g18": 31})    # 53 / 34 less 3 + 3 (2026-12-01 shipgate drop)
-        self.assertEqual(len(rows) - len(al) - len(mesh), 421)               # 433 less the 12 non-alias rows of the 2026-12-01 shipgate drop; 433 = the v1.4.4 rows are all still there (352 + the 9 mesh rows, plain rows) + 8 bestrows rows + 64 g17add rows
+        self.assertEqual(by_cls, {"*": 5, "g16": 52, "g17": 5, "g18": 33})    # 53 / 34 less 1 + 1 (70e345eb alias rows, 2026-12-01 shipgate)
+        self.assertEqual(len(rows) - len(al) - len(mesh), 429)               # 433 less the 4 non-alias rows of 70e345eb / f36e436c (2026-12-01 shipgate); 433 = the v1.4.4 rows are all still there (352 + the 9 mesh rows, plain rows) + 8 bestrows rows + 64 g17add rows
         self.assertFalse([r for r in al if r[9].startswith("mesh")])         # mesh pipelines: test_astro_mesh_rows
 
     def test_astro_mesh_rows(self):
