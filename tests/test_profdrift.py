@@ -125,24 +125,56 @@ class Shipped(unittest.TestCase):
             env = P.compose(REPO, t)
             self.assertEqual(env["NPS5_TITLE_ID"], t)
 
+    # ASTRO BOT: PPSA21564 (01.007) and its EU package build PPSA21567 (01.019) are one game with two profiles (tests/test_game.py
+    # ASTRO_IDS); the memgov words were promoted for that game, so both profiles carry them and no other title does.
+    ASTRO_IDS = ("PPSA21564", "PPSA21567")
+
     def test_memgov_words_gated_to_kyty_and_never_raise_the_limit(self):
         # memgrow-2026-11-25: the footprint governor and the rscale load hold are profile words for the kyty back end only.
-        path = os.path.join(REPO, "games", "PPSA21564", "game.tsv")
-        with open(path) as f:
-            rows = [l.rstrip("\n").split("\t") for l in f if l.startswith("env\t")]
-        for word in ("KYTY_FOOTPRINT_GOVERNOR=1", "KYTY_RSCALE_HOLD_ON_LOAD=1"):
-            hit = [r for r in rows if r[1] == word]
-            self.assertEqual(len(hit), 1, word)
-            self.assertIn("gpu=kyty", hit[0][2], word)
-        self.assertFalse([r for r in rows if r[1].startswith("NPS5_SELF_MEM_LIMIT_MB")])
+        for gid in memgov_titles(REPO, self.ASTRO_IDS):
+            self.assertEqual(memgov_problems(REPO, gid), [], gid)
         for t in P.titles_with_register(REPO):
-            if t == "PPSA21564":
+            if t in self.ASTRO_IDS:
                 continue
             self.assertNotIn("KYTY_FOOTPRINT_GOVERNOR", P.compose(REPO, t), t)
+
+    def test_memgov_rule_on_a_synthetic_repo(self):
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, "games", "PPSA21567"))
+            path = os.path.join(d, "games", "PPSA21567", "game.tsv")
+            good = "env\tKYTY_FOOTPRINT_GOVERNOR=1\tgpu=kyty\tx\nenv\tKYTY_RSCALE_HOLD_ON_LOAD=1\tgpu=kyty\tx\n"
+            with open(path, "w") as f:
+                f.write(good)
+            self.assertEqual(memgov_titles(d, self.ASTRO_IDS), ["PPSA21567"])
+            self.assertEqual(memgov_problems(d, "PPSA21567"), [])
+            for bad in (good.replace("gpu=kyty", "", 1), good.split("\n")[0] + "\n", good + "env\tNPS5_SELF_MEM_LIMIT_MB=20000\t\tx\n"):
+                with open(path, "w") as f:
+                    f.write(bad)
+                self.assertTrue(memgov_problems(d, "PPSA21567"), bad)
 
     def test_cli_exit_codes(self):
         self.assertEqual(P.main([]), 2)
         self.assertEqual(P.main(["check", "--all"]), 0)     # pending rows only warn
+
+
+def memgov_titles(repo, ids):
+    """The ASTRO profiles present in this tree (the EU one exists only once its bring-up line is merged)."""
+    return [g for g in ids if os.path.isfile(os.path.join(repo, "games", g, "game.tsv"))]
+
+
+def memgov_problems(repo, gid):
+    with open(os.path.join(repo, "games", gid, "game.tsv")) as f:
+        rows = [l.rstrip("\n").split("\t") for l in f if l.startswith("env\t")]
+    bad = []
+    for word in ("KYTY_FOOTPRINT_GOVERNOR=1", "KYTY_RSCALE_HOLD_ON_LOAD=1"):
+        hit = [r for r in rows if r[1] == word]
+        if len(hit) != 1:
+            bad.append("%s: %d rows" % (word, len(hit)))
+        elif len(hit[0]) < 3 or "gpu=kyty" not in hit[0][2]:
+            bad.append("%s: not gated to gpu=kyty" % word)
+    if [r for r in rows if r[1].startswith("NPS5_SELF_MEM_LIMIT_MB")]:
+        bad.append("the profile raises the memory limit")
+    return bad
 
 
 if __name__ == "__main__":
