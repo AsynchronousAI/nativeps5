@@ -156,6 +156,26 @@ class Shipped(unittest.TestCase):
         self.assertEqual(P.main([]), 2)
         self.assertEqual(P.main(["check", "--all"]), 0)     # pending rows only warn
 
+    def test_register_title_matches_its_profile_folder(self):
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, "games", "PPSA21567"))
+            path = os.path.join(d, "games", "PPSA21567", P.REGISTER)
+            head = "format\tnps5-promotions\t1\n"
+            line = "%s\tA=1\tKEEP\tdoc-2026-12-01\t2026-12-01\tpending\towner\n"
+            with open(path, "w") as f:
+                f.write(head + line % "PPSA21567")
+            self.assertEqual(P.read_register(d, "PPSA21567")[1], [])
+            with open(path, "w") as f:
+                f.write(head + line % "PPSA21567" + line % "PPSA21564")
+            bad = P.read_register(d, "PPSA21567")[1]
+            self.assertEqual(len(bad), 1)
+            self.assertIn("PPSA21564", bad[0])
+
+    def test_shipped_registers_name_their_own_folder(self):
+        for t in P.titles_with_register(REPO):
+            rows, _bad = P.read_register(REPO, t)
+            self.assertEqual(sorted({r["title"] for r in rows} - {t}), [], t)
+
 
 def memgov_titles(repo, ids):
     """The ASTRO profiles present in this tree (the EU one exists only once its bring-up line is merged)."""
