@@ -34,7 +34,7 @@ Game note for the EU package build of ASTRO BOT. No game data is here and none i
 | `scenery` rows of the two Sky Garden files with the same sha256 in 01.019 | yes | the `src=` hash matches |
 | `scenery` rows of the Apes level and of the third Sky Garden file, the Apes `levelfix` row | re-derived (same keys, new `src=`) | those level files changed in 01.019; on 01.019 the same objects match (Apes: 1,058 removed by `reduced`; the Sky Garden file: 549 / 761 / 333 as in 01.007) and the level fix finds the same delay trigger (same object id, class, value 0.6 and trigger chain) |
 | recompiler patch point fast lighting | yes, re-found: 01.019 site `0x73b4522` in function `0x73b43d0` (ps5recomp `profiles/patches/PPSA21567.json`) | located by the byte signature AstroHybrid v1.2.33 publishes for 01.019 (credit below), asserted by the function's SHA-256 |
-| `patches.py` cuts (`dr`, `mode`, `nt`, `gi`, `lowres`), patch points upscaling and render scale, physics substep and diagnostics tables, tier-1 seeds | no | guest-address keyed; in 01.019 the functions moved and most changed (re-find by instruction, then re-validate) |
+| `patches.py` cuts (`dr`, `mode`, `nt`, `gi`, `lowres`), patch points upscaling and render scale, diagnostics tables, tier-1 seeds | no | guest-address keyed; in 01.019 the functions moved and most changed (re-find by instruction, then re-validate) |
 | `pipelines.kyplst` | rebuilt | the 01.007 list retargeted to the 01.019 executable (392 of 1239 shaders found there, 302 pipelines) merged with the 01.019 harvest |
 | Metal key lists (`metal-*.tsv`, `fast-math-deny.txt`, key guards) | yes | keyed by shader hash and checked against the player's own dump at prepare time; a key that is not in 01.019 is simply not used |
 | `validated.tsv`, `lineage` rows of 01.007 | no | evidence of the other build |
@@ -61,5 +61,8 @@ each asserted by its function's SHA-256:
 | `soft_cmdbuf_assert` (`NPS5_ASTRO_SOFT_ASSERT`) | `je` at `0x4a0c3c` | branch-always past `int 0x42` | on |
 | cloth dt clamp (`NPS5_PHYS_SUBSTEP=0` off) | ApCloth::Step `0x10e08b0` | physsub cloth wrap, dt <= 1/60 s | on |
 | texture-name crash guard (`NPS5_TEXNAME_GUARD=0` off; ours, not AstroHybrid) | std::function invoker `0x70081d0` (byte-identical to 01.007) | physsub table wrap, NULL name -> "not found" | on |
+| Havok world step clamp (`NPS5_PHYS_SUBSTEP_WORLD_CLAMP=1`, profile; `NPS5_PHYS_SUBSTEP_WORLD=0` off) | world step `0xa32d50`, attaching update `0xa0c3a0`, simulation `0xa32240`, particle collide `0xa98720` (re-found by instruction shape + call graph; ours) | physsub wraps as on 01.007: one world step per frame, dt <= 1/25 s. The inner split (`NPS5_PHYS_SUBSTEP_INNER=1`) is not available on 01.019 | on |
+| bridge springs (`NPS5_PHYS_SPRING=0` off) | JungleBridge::Step `0x5a999a0`, SuspentionBridge::Step `0x4da7500` | physsub spring wraps, steps <= 1/600 s | on |
+| object dt clamps (`NPS5_PHYS_DTCLAMP_OBJ=all`, profile) | BigLeafPlant `0x5364620`, SpringBone `0x222d280`, ApRope `0x10f9420` / `0x10fc110`, ApSoftBody `0x110d070`, soft-body ball `0x1102250` | physsub dt clamp slots 0-5 (1/60 s plant, 1/30 s others) | on |
 | command-buffer table 7,7,4,4,6 -> 16 | `0x8491550` (read-only segment) | not ported: needs a data writer that runs before the guest starts | - |
 | memcpy NULL guards | `0x47170d`, `0x4717ef`, `0x4718bc` | not ported: they change jump targets | - |
