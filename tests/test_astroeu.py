@@ -124,6 +124,38 @@ class AstroEUProfile(unittest.TestCase):
                 self.assertIn(("cs", c[2]), guests, l[:60])
                 self.assertIn(guests[("cs", c[2])], deny, l[:60])
 
+    def test_01019_compute_deny_is_shipped_only(self):
+        # aeucompute2 (USER 2026-12-01): a denied guest also loses fast math for KosmicKrisp's own kernel, so the aeucompute2 deny entries (the
+        # section after its marker line) are exactly guests of shipped rows (keying may deny more, the final list may not). g16 compute rows of aeucompute2 are
+        # the base text (the mode the 01.007 M4 verdict timed), one text per (key, class).
+        def read(gid, f):
+            return open(os.path.join(game.REPO, "games", gid, f)).read().split("\n")
+        deny = lambda gid: {l.split()[0] for l in read(gid, "fast-math-deny.txt") if l and not l.startswith("#")}
+        guests = {}
+        for l in read(EU, "metal-guests.tsv"):
+            c = l.split("\t")
+            if len(c) == 3 and c[0] in ("cs", "vs", "fs"):
+                guests.setdefault(c[2], set()).add((c[0], c[1]))
+        rowkeys, seen = set(), {}
+        for l in read(EU, "metal-shaders.tsv"):
+            c = l.split("\t")
+            if len(c) > 6 and len(c[0]) == 32:
+                rowkeys.add(("cs", c[2]))
+                self.assertEqual(seen.setdefault((c[2], c[7]), c[3]), c[3], l[:60])
+                if "eu19-aeuc2" in c[5] and c[7] == "g16":
+                    self.assertEqual(c[6], "base", l[:60])
+        for l in read(EU, "metal-gfx-pairs.tsv"):
+            c = l.split("\t")
+            if l.startswith("gfx\t") and len(c) > 6:
+                rowkeys.update({("vs", c[5]), ("fs", c[6])})
+        lines = read(EU, "fast-math-deny.txt")
+        mark = next(i for i, l in enumerate(lines) if l.startswith("# aeucompute2"))
+        mine = {l.split()[0] for l in lines[mark + 1:] if l and not l.startswith("#")}
+        self.assertTrue(mine)
+        self.assertFalse(mine & deny(JP))
+        for g in sorted(mine):
+            self.assertTrue(guests.get(g, set()) & rowkeys, "deny entry %s has no shipped 01.019 row" % g)
+
 
 if __name__ == "__main__":
     unittest.main()

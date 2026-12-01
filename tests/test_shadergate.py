@@ -195,8 +195,11 @@ class CustomShaders(unittest.TestCase):
         # ASTRO EU 01.019 (aeushaders2 2026-12-01): one Sky Garden row per class; only g17 (box 3 M5) has measured override use so far
         eu = {r["gpu_class"]: r for r in G.read_custom(os.path.join(G.CUSTOM_DIR, "PPSA21567.tsv"))}
         self.assertEqual(sorted(eu), ["g16@os27", "g17@os27", "g18@os27"])
-        self.assertEqual({(r["route"], r["min_kernels_matched"], r["min_pairs_matched"]) for r in eu.values()}, {("underwater_aerial_garden", 68, 100)})
-        self.assertEqual((eu["g17@os27"]["min_compute_used"], eu["g17@os27"]["min_gfx_used"]), (13, 57))
+        # aeucompute2 (2026-12-01): g17 raised by the union run (new compute rows): 106 kernels matched, 21 compute overrides used
+        self.assertEqual({c: (r["route"], r["min_kernels_matched"], r["min_pairs_matched"]) for c, r in eu.items()},
+                         {"g16@os27": ("underwater_aerial_garden", 68, 100), "g18@os27": ("underwater_aerial_garden", 68, 100),
+                          "g17@os27": ("underwater_aerial_garden", 106, 100)})
+        self.assertEqual((eu["g17@os27"]["min_compute_used"], eu["g17@os27"]["min_gfx_used"]), (21, 57))
         self.assertEqual(G.custom_rows(list(eu.values()), "g16@os27", "underwater_aerial_garden")[0][0]["min_gfx_used"], 0)
 
     def test_bad_baseline_row_is_refused(self):

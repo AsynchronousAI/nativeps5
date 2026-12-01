@@ -205,3 +205,13 @@ Secondary leads from these results (not yet tried or still open):
    The order is: map the new guests, add them to the deny list, prepare, then key, validate and time. Of the regenerated 01.019 texts, the
    base, fix6, xf=117 and perfr+vsperf+xf=24 modes verify and time faster on g17; the vsperf/lsel/vsmodes/xf_3/13/20/21/7 families failed
    on the fast-math keys (experiments index row aeushaders2).
+-  **New compute kernels of a new game build: match first, deny only what ships, and keep the KK vertex store (aeucompute2, 2026-12-01).**
+   Of 73 ASTRO EU 01.019 compute kernels without a row, 0 had a shipped 01.007 row, 20 were already measured not faster or failing on 01.007
+   (skipped), and 22 had been validated and faster on the M4 but never followed up. The match is the shfp table plus XXH3-64 code hashes of
+   both executables (= Kyty's guest hash). Set search over the named compute transforms (lsel, lcont, blim, gexit; 16 subsets, `+` mode tokens)
+   with text-identity drops, then computereval exact and mslh perf at 256 groups: 35 of 53 attempted kernels ship as g17 rows (B/A 0.37-0.94;
+   small guarded kernels gain most from blim), 14 have no complete translation in the program cache. Two of the "new" kernels already had 01.007
+   rows that never fired because their guest was not denied. Deny every candidate for keying, but the shipped deny list holds only guests with
+   a shipped row (a denied guest also loses fast math in KosmicKrisp's own kernel); test_astroeu checks it. A prepare that reuses a metallib
+   store does not compile vertex stages from source, so a new pair row whose KK vertex text is missing from `<cache>.kk-vs-keep` is skipped
+   ("KosmicKrisp vertex text not in the library cache") and the override count drops; seed the keep store or prepare cold.
