@@ -8,6 +8,7 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCRIPT = os.path.join(REPO, "scripts", "ci", "check_identity.sh")
 NOREPLY = "1+owner@users.noreply.github.com"
 UP = "upstream" + "@" + "dev.invalid"          # not literally an address in this file's lines
+PICK = "pick" + "@" + "upstream.dev"            # a real-looking domain: the content scan excuses .invalid addresses
 
 
 class T(unittest.TestCase):
@@ -78,6 +79,39 @@ class T(unittest.TestCase):
         self.allow(sha[:10] + " " + UP, "* " + UP, "*@dev.invalid")
         self.assertEqual(self.run_gate()[0], 1)
 
+
+    def patch_commit(self, text, name="0047-pick.patch"):
+        os.makedirs(os.path.join(self.d, "kosmickrisp", "patches"), exist_ok=True)
+        open(os.path.join(self.d, "kosmickrisp", "patches", name), "w").write(text)
+        self.n += 1
+        self.g("add", "-A")
+        env = dict(GIT_AUTHOR_NAME="a", GIT_AUTHOR_EMAIL=NOREPLY, GIT_COMMITTER_NAME="c", GIT_COMMITTER_EMAIL=NOREPLY)
+        self.g("commit", "-q", "-m", "c%d" % self.n, env=env)
+
+    def test_picked_patch_author_line_passes(self):
+        up_sha = "ab" * 20
+        self.patch_commit("From: Up <%s>\n\n(cherry picked from commit %s, fork)\n---\n" % (PICK, up_sha))
+        self.allow(up_sha + " " + PICK)
+        rc, out = self.run_gate()
+        self.assertEqual(rc, 0, out)
+
+    def test_patch_author_without_allowlist_or_sha_fails(self):
+        up_sha = "ab" * 20
+        self.patch_commit("From: Up <%s>\n\n(cherry picked from commit %s)\n---\n" % (PICK, "cd" * 20))
+        self.allow(up_sha + " " + PICK)
+        self.assertEqual(self.run_gate()[0], 1)
+
+    def test_picked_email_elsewhere_in_patch_fails(self):
+        up_sha = "ab" * 20
+        self.patch_commit("From: Up <%s>\n\n(cherry picked from commit %s)\nReported-by: <%s>\n---\n" % (PICK, up_sha, PICK))
+        self.allow(up_sha + " " + PICK)
+        self.assertEqual(self.run_gate()[0], 1)
+
+    def test_picked_email_in_other_file_fails(self):
+        up_sha = "ab" * 20
+        self.patch_commit("From: Up <%s>\n\n(cherry picked from commit %s)\n" % (PICK, up_sha), name="../../notes.patch")
+        self.allow(up_sha + " " + PICK)
+        self.assertEqual(self.run_gate()[0], 1)
 
 if __name__ == "__main__":
     unittest.main()

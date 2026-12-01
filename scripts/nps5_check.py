@@ -486,6 +486,19 @@ def read_list(root, name):
         return [l.split(" #")[0].strip() for l in f if l.strip() and not l.lstrip().startswith("#")]
 
 
+def picked_patch_emails(path, text, root):
+    """E-mails a KosmicKrisp patch may carry on its From: line: an upstream pick keeps its author (identity-allow.txt pairs
+    "<sha> <e-mail>", and the patch names that sha in "(cherry picked from commit <sha>")."""
+    if not re.fullmatch(r"kosmickrisp/patches/[^/]+\.patch", path):
+        return set()
+    out = set()
+    for l in read_list(root, os.path.join("scripts", "ci", "identity-allow.txt")):
+        f = l.split()
+        if len(f) == 2 and re.fullmatch(r"[0-9a-f]{40}", f[0]) and ("(cherry picked from commit " + f[0]) in text:
+            out.add(f[1])
+    return out
+
+
 def allowed(path, allow):
     return any(fnmatch.fnmatch(path, g) for g in allow)
 
@@ -712,6 +725,7 @@ class Check:
             enc = encoded_bytes(text)
             if enc > ENCODED_MAX:
                 F(f": {enc} bytes of base64 / hex lines; an encoded file is checked as the binary it is, not accepted as text")
+        self.pick_emails = picked_patch_emails(path, text, self.root)
         for n, line in self.added_lines(path, data, diff):
             # long (minified, generated) lines are scanned in overlapping pieces: bounded regex time, nothing skipped
             for piece in ([line] if len(line) <= 4000 else [line[i:i + 4000] for i in range(0, len(line), 3500)]):
@@ -726,7 +740,9 @@ class Check:
             if m:
                 self.fail.append(f"{label}{path}:{n}: personal absolute path {m!r}: use $NPS5_ROOT or a relative path")
         for m in EMAIL_RE.finditer(line):
-            if not EMAIL_OK.search(m.group(0)) and not exempt and os.path.basename(path) not in ("NOTICE", "LICENSE", "AUTHORS"):
+            if (m.group(0) in getattr(self, "pick_emails", ()) and line.startswith("From: ")):
+                continue                                  # an upstream pick's author line (scripts/ci/identity-allow.txt)
+            if not EMAIL_OK.search(m.group(0)) and not exempt and os.path.basename(path) not in ("NOTICE", "LICENSE", "AUTHORS", "identity-allow.txt"):
                 self.warn.append(f"{label}{path}:{n}: e-mail address {m.group(0)}: only with its owner's consent")
         for rx in self.local:
             if rx.search(line):

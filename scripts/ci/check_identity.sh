@@ -28,6 +28,26 @@ hits=$(git log -p --no-merges --format='commit %h' --no-color -U0 "$range" -- . 
   grep -vE "/Users/${PLACE}(/|[^A-Za-z0-9._-])|/home/${PLACE}(/|[^A-Za-z0-9._-])|@users\.noreply\.github\.com|@(example\.(com|org|net)|localhost)|@[A-Za-z0-9.-]+\.(invalid|example)\b|git@github\.com|noreply@(anthropic\.com|github\.com)|[A-Za-z0-9._%+-]+@[0-9]" || true)
 # e-mail-looking text that is not an address: decorators and scoped packages (@types/node), Mach-O style names
 hits=$(printf '%s\n' "$hits" | grep -vE "^\s*$" | grep -vE "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.(png|jpg|svg|so|dylib|a|h|c|cc|cpp|py|sh|js|ts|go)\b" || true)
+# An upstream pick shipped as a KosmicKrisp patch keeps its author on the From: line: excused only for an allowlisted "<sha> <e-mail>"
+# pair whose sha the patch names in "(cherry picked from commit <sha>" (see identity-allow.txt).
+if [ -n "$hits" ]; then
+  kept=""
+  while IFS= read -r h; do
+    [ -n "$h" ] || continue
+    c=${h%%$'\t'*}; rest=${h#*$'\t'}; f=${rest%%$'\t'*}; l=${rest#*$'\t'}
+    e=$(printf '%s' "$l" | sed -nE 's/^From: .*<([^>]+)>$/\1/p')
+    ok=0
+    case "$f" in kosmickrisp/patches/*.patch)
+      if [ -n "$e" ]; then
+        for s in $(sed 's/#.*//' "$allow" | awk -v e="$e" 'NF == 2 && $2 == e && $1 ~ /^[0-9a-f]{40}$/ {print $1}'); do
+          git show "$c:$f" 2>/dev/null | grep -qF "(cherry picked from commit $s" && ok=1
+        done
+      fi;;
+    esac
+    [ $ok = 1 ] || kept="$kept$h"$'\n'
+  done <<< "$hits"
+  hits=$(printf '%s' "$kept" | grep -vE "^\s*$" || true)
+fi
 if [ -n "$hits" ]; then echo "identity: personal path or e-mail in added lines (commit, file, line):"; echo "$hits" | cut -c1-200 | sed 's/^/  /'; rc=1; fi
 [ $rc = 0 ] && echo "identity: ok ($range)"
 exit $rc

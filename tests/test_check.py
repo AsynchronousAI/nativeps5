@@ -375,5 +375,47 @@ class TestOverrideBaseline(unittest.TestCase):
         self.assertTrue(C.PROFILE_RE.match("games/PPSA21564/override-guard.baseline"))
 
 
+class TestPickedPatchAuthor(unittest.TestCase):
+    """An upstream pick shipped as a KosmicKrisp patch keeps its author's e-mail on the From: line (identity-allow.txt pair whose sha
+    the patch names); anything else stays a warning."""
+    SHA = "ab" * 20
+    UP = "pick" + "@" + "upstream.dev"
+
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+        os.makedirs(os.path.join(self.d, "scripts", "ci"))
+        with open(os.path.join(self.d, "scripts", "ci", "identity-allow.txt"), "w") as f:
+            f.write("# pick\n%s %s\n" % (self.SHA, self.UP))
+
+    def tearDown(self):
+        import shutil
+        shutil.rmtree(self.d, ignore_errors=True)
+
+    def emails(self, path, text):
+        return C.picked_patch_emails(path, text, self.d)
+
+    def test_named_pick_excused(self):
+        t = "From: X <%s>\n\n(cherry picked from commit %s, fork)\n---\n" % (self.UP, self.SHA)
+        self.assertEqual(self.emails("kosmickrisp/patches/0047-x.patch", t), {self.UP})
+
+    def test_patch_without_the_sha_not_excused(self):
+        self.assertEqual(self.emails("kosmickrisp/patches/0047-x.patch", "From: X <%s>\n" % self.UP), set())
+        t = "(cherry picked from commit %s)" % ("cd" * 20)
+        self.assertEqual(self.emails("kosmickrisp/patches/0047-x.patch", t), set())
+
+    def test_other_paths_not_excused(self):
+        t = "(cherry picked from commit %s)" % self.SHA
+        for p in ("docs/x.patch", "kosmickrisp/patches/sub/0047.patch", "kosmickrisp/patches/0047.txt"):
+            self.assertEqual(self.emails(p, t), set(), p)
+
+    def test_only_the_from_line_is_excused(self):
+        chk = C.Check(self.d, "tree", None)
+        chk.pick_emails = {self.UP}
+        chk.line("", "kosmickrisp/patches/0047-x.patch", 2, "From: X <%s>" % self.UP, False)
+        self.assertEqual(chk.warn, [])
+        chk.line("", "kosmickrisp/patches/0047-x.patch", 9, "contact %s" % self.UP, False)
+        self.assertEqual(len(chk.warn), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,0 +1,5 @@
+# Upstream-authored picks keep their author's e-mail (the owner's choice, 2026-11-24). One "<full commit sha> <author e-mail>" pair per line.
+# A commit in this repository authored by that e-mail must be that exact commit; a KosmicKrisp patch file (kosmickrisp/patches/*.patch)
+# may carry the e-mail on its From: line only when the patch says "(cherry picked from commit <that sha>".
+# athei/mesa deb84a541: kk: Accumulate occlusion results across the render encoders of a pass (patch 0047)
+deb84a541dc85fb5238d7711c0e1dfac5d226932 alex@theissen.io
