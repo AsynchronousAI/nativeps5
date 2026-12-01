@@ -2199,6 +2199,7 @@ NPS5_KK_RESIDENCY_LOCK	kosmickrisp	opt-in: serialises residency commits in Kosmi
 NPS5_KK_SWITCH_TREE	kosmickrisp	opt-in: lowers large switch statements to a tree for Metal; set by the PPSA07631 profile	vulkan/kk_physical_device.c
 NPS5_KK_SWITCH_TREE	nativeps5	opt-in: lowers large switch statements to a tree for Metal; set by the PPSA07631 profile	kosmickrisp/tests/switchtree/run.sh
 NPS5_KK_TESS_EXACT_GRIDS	kosmickrisp	opt-in: exact compute grids for tessellated draws (indirect patch draws ran their vertex/control kernels too wide; leftover patch vertices shifted instances); patch 0046	vulkan/kk_cmd_draw.c
+NPS5_KK_OCCLUSION_ACCUMULATE	kosmickrisp	opt-in: occlusion queries count every Metal render encoder of a split pass (visibilityResultType Accumulate; picked from athei/mesa deb84a541, author kept); patches 0047-0048	bridge/mtl_render_state.m
 NPS5_KK_TESS_EXACT_GRIDS	nativeps5	opt-in: exact compute grids for tessellated draws; patch 0046 pixel test	kosmickrisp/tests/tess/run.sh
 NPS5_KK_WORK	nativeps5		nps5.conf.example
 NPS5_KYPLST_TOOL	nativeps5		scripts/verify-pipeline-list.sh

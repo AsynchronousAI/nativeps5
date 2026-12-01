@@ -1,0 +1,42 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Alexander=20Thei=C3=9Fen?= <alex@theissen.io>
+Date: Sat, 14 Nov 2026 09:09:40 +0400
+Subject: [PATCH] kk: Accumulate occlusion results across the render encoders
+ of a pass
+
+A Vulkan render pass becomes several Metal render encoders whenever
+KosmicKrisp encodes compute work inside it: the predicate kernel of
+every indirect-count draw, unrolled and conditional draws, tessellation
+and geometry shaders, and the barriers that restart the pass. The pass
+descriptor kept Metal's default visibilityResultType,
+MTLVisibilityResultTypeReset, so every new encoder reset the visibility
+results, and an occlusion query active across a split counted the
+samples of one encoder only.
+
+The descriptor now accumulates. vkCmdResetQueryPool and vkResetQueryPool
+already zero a query's slot, which Vulkan requires before each
+vkCmdBeginQuery, so no encoder has to reset it.
+
+(cherry picked from commit deb84a541dc85fb5238d7711c0e1dfac5d226932, athei/mesa)
+---
+ src/kosmickrisp/bridge/mtl_render_state.m | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/src/kosmickrisp/bridge/mtl_render_state.m b/src/kosmickrisp/bridge/mtl_render_state.m
+index 13c06c8..88661c2 100644
+--- a/src/kosmickrisp/bridge/mtl_render_state.m
++++ b/src/kosmickrisp/bridge/mtl_render_state.m
+@@ -267,6 +267,10 @@ mtl_render_pass_descriptor_set_visibility_buffer(mtl_render_pass_descriptor *des
+       MTL4RenderPassDescriptor *desc = (MTL4RenderPassDescriptor *)descriptor;
+       id<MTLBuffer> buffer = (id<MTLBuffer>)visibility_buffer;
+       desc.visibilityResultBuffer = buffer;
++      /* A Vulkan render pass can span several render encoders, and an
++       * occlusion query has to count the samples of all of them. Resetting a
++       * query's slot is vkCmdResetQueryPool's job, so no encoder resets it. */
++      desc.visibilityResultType = MTLVisibilityResultTypeAccumulate;
+    }
+ }
+ 
+-- 
+2.56.0
+

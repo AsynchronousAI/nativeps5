@@ -1,0 +1,177 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: computerguy526 <355510486+computerguy526@users.noreply.github.com>
+Date: Tue, 1 Dec 2026 19:01:07 +0000
+Subject: [PATCH] kosmickrisp: opt-in NPS5_KK_OCCLUSION_ACCUMULATE=1 for the
+ picked occlusion accumulation
+
+The previous commit (picked unchanged from athei/mesa deb84a541, author
+kept) makes every render pass descriptor accumulate visibility results,
+so an occlusion query active across the Metal encoders of one split
+Vulkan pass counts all of them. That changes what queries return for
+every title and relies on each slot being reset before vkCmdBeginQuery;
+it now applies only with NPS5_KK_OCCLUSION_ACCUMULATE=1 (exactly "1",
+one [kk-occlusion] line when on). Default off = Metal's reset-per-encoder
+type, as before the pick.
+
+GPU-free test kk_occlusion_accumulate_test (switch parsing; counting rule
+on a synthetic 3-encoder pass). Vulkan check in the nativeps5 repository,
+kosmickrisp/tests/occlusion.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/kosmickrisp/bridge/mtl_render_state.m     | 19 ++++++-
+ src/kosmickrisp/bridge/nps5_kk_occlusion.h    | 30 +++++++++++
+ src/kosmickrisp/vulkan/meson.build            |  3 +-
+ .../tests/kk_occlusion_accumulate_test.c      | 52 +++++++++++++++++++
+ 4 files changed, 101 insertions(+), 3 deletions(-)
+ create mode 100644 src/kosmickrisp/bridge/nps5_kk_occlusion.h
+ create mode 100644 src/kosmickrisp/vulkan/tests/kk_occlusion_accumulate_test.c
+
+diff --git a/src/kosmickrisp/bridge/mtl_render_state.m b/src/kosmickrisp/bridge/mtl_render_state.m
+index 88661c2..552a39a 100644
+--- a/src/kosmickrisp/bridge/mtl_render_state.m
++++ b/src/kosmickrisp/bridge/mtl_render_state.m
+@@ -5,6 +5,10 @@
+  */
+ 
+ #include "mtl_render_state.h"
++#include "nps5_kk_occlusion.h"
++
++#include <stdio.h>
++#include <stdlib.h>
+ 
+ #include "mtl_format.h"
+ 
+@@ -269,8 +273,19 @@ mtl_render_pass_descriptor_set_visibility_buffer(mtl_render_pass_descriptor *des
+       desc.visibilityResultBuffer = buffer;
+       /* A Vulkan render pass can span several render encoders, and an
+        * occlusion query has to count the samples of all of them. Resetting a
+-       * query's slot is vkCmdResetQueryPool's job, so no encoder resets it. */
+-      desc.visibilityResultType = MTLVisibilityResultTypeAccumulate;
++       * query's slot is vkCmdResetQueryPool's job, so no encoder resets it.
++       * nps5: opt-in, NPS5_KK_OCCLUSION_ACCUMULATE=1 (nps5_kk_occlusion.h). */
++      static int accumulate = -1;
++      if (accumulate < 0) {
++         accumulate = nps5_kk_occlusion_accumulate_parse(
++            getenv("NPS5_KK_OCCLUSION_ACCUMULATE"));
++         if (accumulate)
++            fprintf(stderr, "[kk-occlusion] NPS5_KK_OCCLUSION_ACCUMULATE=1: "
++                            "occlusion results accumulate across the render "
++                            "encoders of a pass\n");
++      }
++      if (accumulate)
++         desc.visibilityResultType = MTLVisibilityResultTypeAccumulate;
+    }
+ }
+ 
+diff --git a/src/kosmickrisp/bridge/nps5_kk_occlusion.h b/src/kosmickrisp/bridge/nps5_kk_occlusion.h
+new file mode 100644
+index 0000000..685171d
+--- /dev/null
++++ b/src/kosmickrisp/bridge/nps5_kk_occlusion.h
+@@ -0,0 +1,30 @@
++/*
++ * Copyright 2026 nativeps5 contributors
++ * SPDX-License-Identifier: MIT
++ *
++ * nps5 occlusion: switch for the occlusion-result accumulation picked from
++ * athei/mesa deb84a541 (render pass descriptor visibilityResultType
++ * Accumulate). A Vulkan render pass that KosmicKrisp splits into several
++ * Metal render encoders (indirect-count predicates, unrolled and conditional
++ * draws, tessellation, geometry, barriers) otherwise reset the visibility
++ * results at every new encoder, so a query active across a split counted one
++ * encoder's samples only. Accumulating relies on the query slot being zeroed
++ * before vkCmdBeginQuery (vkCmdResetQueryPool / vkResetQueryPool, as Vulkan
++ * requires), so it stays opt-in: NPS5_KK_OCCLUSION_ACCUMULATE=1.
++ * Pure logic, GPU-free test vulkan/tests/kk_occlusion_accumulate_test.c.
++ */
++#ifndef NPS5_KK_OCCLUSION_H
++#define NPS5_KK_OCCLUSION_H
++
++#include <stdbool.h>
++#include <stddef.h>
++
++/* The switch value -> accumulate? Exactly "1" turns it on; unset, empty,
++ * "0" or anything else keeps Metal's default (reset per encoder). */
++static inline bool
++nps5_kk_occlusion_accumulate_parse(const char *v)
++{
++   return v != NULL && v[0] == '1' && v[1] == '\0';
++}
++
++#endif
+diff --git a/src/kosmickrisp/vulkan/meson.build b/src/kosmickrisp/vulkan/meson.build
+index 00988a7..7e06988 100644
+--- a/src/kosmickrisp/vulkan/meson.build
++++ b/src/kosmickrisp/vulkan/meson.build
+@@ -223,7 +223,8 @@ devenv.append('VK_DRIVER_FILES', kosmickrisp_icd.full_path())
+ 
+ # nps5 gpusafe: GPU-free unit tests of the pure guard logic (kk_safety_core.h)
+ if with_tests
+-  foreach t : ['kk_safety_test', 'kk_safety_core2_test', 'kk_tess_grids_test']
++  foreach t : ['kk_safety_test', 'kk_safety_core2_test', 'kk_tess_grids_test',
++               'kk_occlusion_accumulate_test']
+     test(
+       t,
+       executable(t, files('tests/' + t + '.c'), build_by_default : false),
+diff --git a/src/kosmickrisp/vulkan/tests/kk_occlusion_accumulate_test.c b/src/kosmickrisp/vulkan/tests/kk_occlusion_accumulate_test.c
+new file mode 100644
+index 0000000..cca0c11
+--- /dev/null
++++ b/src/kosmickrisp/vulkan/tests/kk_occlusion_accumulate_test.c
+@@ -0,0 +1,52 @@
++/*
++ * Copyright 2026 nativeps5 contributors
++ * SPDX-License-Identifier: MIT
++ *
++ * nps5 occlusion: GPU-free test of NPS5_KK_OCCLUSION_ACCUMULATE
++ * (bridge/nps5_kk_occlusion.h) and of the counting rule it selects, on a
++ * synthetic pass split into encoders. The GPU side is the nativeps5
++ * repository's kosmickrisp/tests/occlusion.
++ */
++#include <assert.h>
++#include <stdint.h>
++#include <stdio.h>
++#include "../../bridge/nps5_kk_occlusion.h"
++
++/* What the query slot holds after a pass whose encoders drew `samples[i]`
++ * passing samples each: Metal's Reset type restarts the slot at every
++ * encoder, Accumulate adds to what the slot held (zeroed by the reset that
++ * Vulkan requires before vkCmdBeginQuery). */
++static uint64_t
++slot_after_pass(const uint64_t *samples, int encoders, bool accumulate,
++                uint64_t before)
++{
++   uint64_t slot = before;
++   for (int i = 0; i < encoders; i++)
++      slot = accumulate ? slot + samples[i] : samples[i];
++   return slot;
++}
++
++int
++main(void)
++{
++   /* the switch: exactly "1" */
++   assert(!nps5_kk_occlusion_accumulate_parse(NULL));
++   assert(!nps5_kk_occlusion_accumulate_parse(""));
++   assert(!nps5_kk_occlusion_accumulate_parse("0"));
++   assert(!nps5_kk_occlusion_accumulate_parse("11"));
++   assert(!nps5_kk_occlusion_accumulate_parse("true"));
++   assert(!nps5_kk_occlusion_accumulate_parse(" 1"));
++   assert(nps5_kk_occlusion_accumulate_parse("1"));
++
++   /* one query across a pass split by a tessellated draw: 3 encoders */
++   const uint64_t split[3] = {1000, 250, 4000};
++   assert(slot_after_pass(split, 3, false, 0) == 4000); /* last encoder only */
++   assert(slot_after_pass(split, 3, true, 0) == 5250);  /* the whole pass */
++   /* no split: both types agree */
++   assert(slot_after_pass(split, 1, false, 0) == slot_after_pass(split, 1, true, 0));
++   /* why it stays opt-in: a slot reused without a reset keeps counting */
++   assert(slot_after_pass(split, 1, true, 5250) == 6250);
++
++   printf("kk_occlusion_accumulate_test: ok\n");
++   return 0;
++}
+-- 
+2.56.0
+
