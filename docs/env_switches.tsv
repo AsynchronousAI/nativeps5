@@ -2212,12 +2212,14 @@ NPS5_KYTY_EMULATE	ps5recomp	`1` (default) carries out a trapped load/store to an
 NPS5_KYTY_FAULT_LOG	ps5recomp	`=<n>` logs the slowest n faults with opcode and call stack	pkg/runtime/modules/libSceAnyPS5/nps5_kyty.c
 NPS5_KYTY_GPU_LIB	nativeps5	path of kyty_gpu.dylib when NPS5_GPU=kyty	scripts/build.sh
 NPS5_KYTY_GPU_LIB	ps5recomp	path of kyty_gpu.dylib when NPS5_GPU=kyty	pkg/runtime/modules/libSceAnyPS5/nps5_kyty.c
+NPS5_KYTY_GPU_LIB	ps5recomp	nps5 build: copy this kyty_gpu.dylib into the .app (dependencies relocated to @rpath) and run the .app with NPS5_GPU=kyty	pkg/pack/build.go
 NPS5_KYTY_LAZY_START	ps5recomp		pkg/runtime/modules/libSceAnyPS5/nps5_kyty.c
 NPS5_KYTY_NO_DRIVER_DMEM	ps5recomp		pkg/runtime/modules/libSceAnyPS5/nps5_kyty.c
 NPS5_KYTY_NO_SHUTDOWN	ps5recomp		pkg/runtime/modules/libSceAnyPS5/nps5_kyty.c
 NPS5_KYTY_PROGRESS_VERDICT	ps5recomp		pkg/runtime/modules/libSceAnyPS5/nps5_kyty.c
 NPS5_KYTY_STATS	ps5recomp	`=<seconds>` logs fault counts and time in the fault handler per interval	pkg/runtime/modules/libSceAnyPS5/nps5_kyty.c
 NPS5_KYTY_TRACE	ps5recomp		pkg/runtime/modules/libSceAnyPS5/nps5_kyty.c
+NPS5_LAUNCH_ENV_FILE	ps5recomp	nps5 build: a file of KEY=VALUE lines (the environment nps5 run composes for the title) that goes into the .app's launch.env; an absolute path of the build machine in it fails the build	pkg/pack/build.go
 NPS5_LAZY_DISPATCH	ps5recomp		pkg/runtime/core/recomp_runtime.c
 NPS5_LEAN	ps5recomp		pkg/cli/stamp.go
 NPS5_LEAN_CHECK	ps5recomp		pkg/runtime/core/nps5_lean.c
