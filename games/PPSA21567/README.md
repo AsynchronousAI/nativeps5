@@ -54,5 +54,6 @@ each asserted by its function's SHA-256:
 | `dynres` (`NPS5_ASTRO_DYNRES=game\|fixed`) | `add r14d,[rbx+8]` at `0x73e5ab1` | override keep_negative, level 0 = 1080p | game |
 | `soft_cmdbuf_assert` (`NPS5_ASTRO_SOFT_ASSERT`) | `je` at `0x4a0c3c` | branch-always past `int 0x42` | on |
 | cloth dt clamp (`NPS5_PHYS_SUBSTEP=0` off) | ApCloth::Step `0x10e08b0` | physsub cloth wrap, dt <= 1/60 s | on |
+| texture-name crash guard (`NPS5_TEXNAME_GUARD=0` off; ours, not AstroHybrid) | std::function invoker `0x70081d0` (byte-identical to 01.007) | physsub table wrap, NULL name -> "not found" | on |
 | command-buffer table 7,7,4,4,6 -> 16 | `0x8491550` (read-only segment) | not ported: needs a data writer that runs before the guest starts | - |
 | memcpy NULL guards | `0x47170d`, `0x4717ef`, `0x4718bc` | not ported: they change jump targets | - |
