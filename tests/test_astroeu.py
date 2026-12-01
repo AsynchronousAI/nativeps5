@@ -67,8 +67,15 @@ class AstroEUProfile(unittest.TestCase):
         # 01.019 has no validated rows of its own yet (2026-12-01): its Metal key files are byte copies of the 01.007 ones.
         # A row whose guest shader was recompiled in 01.019 never matches there (rows are found by key); a row with unchanged
         # guest code matches as it does in 01.007. A 01.007 list change (a dropped failing row) must reach this profile too.
-        for f in ("metal-shaders.tsv", "metal-shaders.tsv.verified", "metal-gfx-pairs.tsv", "metal-gfx-pairs.tsv.verified",
-                  "metal-guests.tsv", "metal-expected.tsv", "metal-digests.tsv", "fast-math-deny.txt", "keyguard-account.tsv"):
+        names = ("metal-shaders.tsv", "metal-shaders.tsv.verified", "metal-gfx-pairs.tsv", "metal-gfx-pairs.tsv.verified",
+                 "metal-guests.tsv", "metal-expected.tsv", "metal-digests.tsv", "fast-math-deny.txt", "keyguard-account.tsv")
+        # review 2026-12-01: a Metal key file added to (or removed from) one profile only escaped the fixed name list above
+        def keyfiles(gid):
+            return {f for f in os.listdir(os.path.join(game.REPO, "games", gid))
+                    if f.startswith(("metal-", "keyguard", "fast-math")) and not f.endswith((".bak", "~"))}
+        self.assertEqual(keyfiles(EU), keyfiles(JP))
+        self.assertLessEqual(set(names), keyfiles(JP))
+        for f in sorted(keyfiles(JP)):
             a = open(os.path.join(game.REPO, "games", JP, f), "rb").read()
             b = open(os.path.join(game.REPO, "games", EU, f), "rb").read()
             self.assertEqual(a, b, f)
