@@ -24,12 +24,25 @@ Commands (python3 -I scripts/nps5lib/kyrebind.py ...):
                                           hold are dropped and counted. Writes OUT.rebind.txt (inputs, counts). --codegen names
                                           the codegen fingerprint of the rig the list is for: a table of another one is refused
                                           (its bindings are another build's / words' / device's). Required with the ship switch.
+    inputs PROGRAMS.bin OUT.tsv           the stage inputs of every PIXEL program in a program cache (keys and input slots, no code):
+                                          what `link` needs from OUR build's translation of each pixel permutation.
+    link LIST INPUTS.tsv OUT [--ps-per-vertex unpack|off|raw]
+                                          OUT = LIST with the vertex permutation of every VS+PS pipeline re-keyed with the PS
+                                          parameter alias block its pixel program gives (ShaderLinkVertexPixelParameters): the
+                                          static key our run builds for that draw. Upstream rows lack the block. Run before
+                                          `rebind` (rebind takes such a vertex key's bindings from its twin without the block).
+                                          --ps-per-vertex = the profile's KYTY_PS_PER_VERTEX (ASTRO: unpack). Writes OUT.link.txt.
+    carry OLD MAP.tsv DONOR[,DONOR..] OUT our list of an OLDER game version -> OUT with every row on the new version's code: MAP =
+                                          old code hash -> new code hash (from the static matcher, tools-host/shadermig/shfp.py);
+                                          the code fields of a row (offset, size, hashes, user-data count) come from any DONOR
+                                          row of the new code (lists of the new version), the static key and input info stay.
+                                          Pipelines with a stage without partner are dropped. Then `link` and `rebind`.
     compare CONVERTED REFERENCE           how many REFERENCE records (real run-time records) CONVERTED reproduces exactly
 Off by default: nothing calls this; a converted list is a local file. Writing under games/ (also through a symlink) needs
 NPS5_LIST_REBIND_SHIP=1 and --codegen equal to the table's fingerprint (lists derived from other people's recordings are shipped only
 by a USER decision, and only for the rig the table was made on).
 Exit: 0 ok, 1 nothing converted / nothing reproduced, 2 usage or unreadable input."""
-import hashlib, os, struct, subprocess, sys
+import collections, hashlib, os, struct, subprocess, sys
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -325,8 +338,9 @@ def _source_key(key):
     return None
 
 
-def program_cache_table(data):
-    """A program cache image (KYPROGC1) -> ({permutation key: (entries, bindless)}, stats)."""
+def _program_cache_walk(data, body_fn):
+    """A program cache image (KYPROGC1) -> ([(permutation key, body_fn(info bytes, SPIR-V words))], stats). body_fn may raise
+    FormatError or struct.error (counted unreadable)."""
     if len(data) < 32 or data[:8] != b"KYPROGC1":
         raise FormatError("not a Kyty program cache")
     name_size = struct.unpack_from("<Q", data, 16)[0]
@@ -356,20 +370,29 @@ def program_cache_table(data):
                 body = K._unzstd(body[4:])
             info_size = struct.unpack_from("<I", body, 0)[0]
             nw = struct.unpack_from("<I", body, 4 + info_size)[0]
-            perms.append((p[:16], cursor, spec, spirv_bindings(struct.unpack_from("<%dI" % nw, body, 8 + info_size))))
+            perms.append((p[:16], cursor, spec, body_fn(bytes(body[4:4 + info_size]), struct.unpack_from("<%dI" % nw, body, 8 + info_size))))
         except (struct.error, FormatError):
             st["unreadable"] += 1
-    table = {}
+    out = []
     for digest, cursor, spec, row in perms:
         if digest not in sources:
             st["unreadable"] += 1
             continue
-        key = sources[digest] + (cursor, spec)
+        out.append((sources[digest] + (cursor, spec), row))
+    st["sources"] = len(sources)
+    return out, st
+
+
+def program_cache_table(data):
+    """A program cache image (KYPROGC1) -> ({permutation key: (entries, bindless)}, stats)."""
+    rows, st = _program_cache_walk(data, lambda _info, words: spirv_bindings(words))
+    table = {}
+    for key, row in rows:
         if key in table and table[key] != (tuple(row[0]), row[1]):
             st["conflicting"] += 1
             continue
         table[key] = (tuple(row[0]), row[1])
-    st["sources"], st["permutations"] = len(sources), len(table)
+    st["permutations"] = len(table)
     return table, st
 
 
@@ -412,6 +435,440 @@ def read_table(path):
     return table
 
 
+# ---- vertex/pixel link: the PS parameter alias block of a vertex static key -------------------------------------------------
+# Our build's vertex static key carries the aliases of the pixel program the draw binds (shaderStaticKey.cpp: tag 0x7A11A5, mask,
+# one source word per aliased destination; ShaderLinkVertexPixelParameters in shaderPixelParameter.cpp). Upstream Kyty has no such
+# block, so an upstream vertex row of a pipeline whose pixel program relocates parameters is another identity than the one our run
+# asks for. `link` recomputes the block per VS+PS pipeline from the pixel row and OUR compiled pixel program (its stage inputs, read
+# from a program cache), exactly as the draw does, and points the pipeline at a vertex row with that key.
+ALIAS_TAG = 0x7A11A5
+STAGE_VERTEX, STAGE_PIXEL = 1, 2                           # ShaderType of a list's shader row (shader.h)
+INPUT_PARAMETER, INPUT_FIELD = 20, 24                      # IR::StageInputKind::Parameter / ::ParameterField (ShaderIR.h)
+# Stored input info layouts of the pinned Kyty (offsetof probe against shader.h at 0d3a62120; the sizes are checked per row):
+PIX_INFO_SIZE, PIX_INPUT_NUM, PIX_CUSTOM_MASK, PIX_PARAMETER_MODE = 232, 128, 140, 211
+VTX_INFO_SIZE, VTX_LOGICAL_STAGE, VTX_LDS, VTX_UCP = 10216, 10000, 10028, 10036
+PS_FLAT_SHADE, PS_OFFSET_MASK, PARAMETER_MODE_RECTANGLE = 0x400, 0x1f, 2
+PS_PER_VERTEX_MODES = ("unpack", "off", "raw")             # KYTY_PS_PER_VERTEX=unpack | 0 | native per-vertex (gs / host)
+
+
+def decode_shader_rows(raw):
+    """The shaders section with every row's bytes kept -> [dict(head, stage, static, info)]; head = the row bytes before the
+    static key (file, offset, hashes, stage .. plain), info = the stored input info. encode_shader_rows inverts it."""
+    r, out = _R(raw), []
+    for _ in range(r.get("I")):
+        start = r.p
+        r.get("IQI")
+        r.get("QQQQIQQQ")
+        stage = r.get("IBQIIIB")[0]
+        head = bytes(raw[start:r.p])
+        static = r.arr("I")
+        info = r.by()
+        out.append(dict(head=head, stage=stage, static=static, info=info))
+    if r.p != len(raw):
+        raise FormatError("shaders section: trailing bytes")
+    return out
+
+
+def encode_shader_rows(rows):
+    return struct.pack("<I", len(rows)) + b"".join(
+        r["head"] + struct.pack("<I%dI" % len(r["static"]), len(r["static"]), *r["static"]) + struct.pack("<I", len(r["info"])) + r["info"]
+        for r in rows)
+
+
+def compiled_inputs(info):
+    """IR::EncodeCompiledShaderInfo bytes (ProgramCodec.cpp) -> (stage, [(kind, location, component_count)]). Walks the
+    resource vectors before ShaderInfo::inputs with their codecs; FormatError when the bytes do not read as one."""
+    r = _R(info)
+    stage = r.get("I")
+    r.get("QIIIII")
+    r.get("B")
+
+    def vec(fn):
+        n = r.get("I")
+        if n > len(info):
+            raise FormatError("compiled info: count beyond the bytes")
+        return [fn() for _ in range(n)]
+
+    def words():
+        r.arr("I")
+
+    vec(lambda: (r.get("7I"), r.get("5B"), r.get("3I"), words()))                                 # buffers
+    vec(lambda: (r.get("9I"), r.get("7B"), r.get("3I"), r.get("3B"), r.get("2I"), words()))       # images
+    vec(lambda: (r.get("3I"), r.get("5B"), r.get("I")))                                           # samplers
+    vec(lambda: r.get("3I"))                                                                      # sampled pairs
+    vec(lambda: r.get("2I"))                                                                      # address bases
+    inputs = vec(lambda: (r.get("3I"), r.by(), r.get("B")))
+    out = []
+    for (kind, location, count), _name, per_vertex in inputs:
+        if kind > 64 or per_vertex > 1:
+            raise FormatError("compiled info: not a stage input (kind %d)" % kind)
+        out.append((kind, location, count))
+    return stage, out
+
+
+def program_cache_pixel_inputs(data):
+    """A program cache image -> ({pixel permutation key: ((kind, location, count), ...)}, stats). Keys and input slots only."""
+    rows, st = _program_cache_walk(data, lambda info, _words: compiled_inputs(info))
+    out = {}
+    for key, (stage, inputs) in rows:
+        if key[0] != STAGE_PIXEL:
+            continue
+        if key in out and out[key] != tuple(inputs):
+            st["conflicting"] += 1
+            continue
+        out[key] = tuple(inputs)
+    st["permutations"] = len(out)
+    return out, st
+
+
+def _key_columns(key):
+    stage, h, udc, cs, wave, udb, plain, static, cursor, spec = key
+    return [str(stage), "%016x" % h, str(udc), str(cs), str(wave), str(udb), str(plain), ",".join("%x" % w for w in static),
+            str(cursor), spec.hex()]
+
+
+def _parse_key(c):
+    return (int(c[0]), int(c[1], 16), int(c[2]), int(c[3]), int(c[4]), int(c[5]), int(c[6]),
+            tuple(int(w, 16) for w in c[7].split(",") if w), int(c[8]), bytes.fromhex(c[9]))
+
+
+def write_inputs(inputs, path, fingerprint=""):
+    with open(path + ".tmp", "w") as f:
+        f.write("#codegen %s\n" % fingerprint)
+        f.write("#stage\thash\tuser_data_count\tcode_size\twave\tuser_data_base\tplain\tstatic_state\tcursor\tspecialization\tinputs(kind:location:count)\n")
+        for key in sorted(inputs):
+            f.write("\t".join(_key_columns(key) + [",".join("%d:%d:%d" % i for i in inputs[key])]) + "\n")
+    os.replace(path + ".tmp", path)
+
+
+def read_inputs(path):
+    out = {}
+    with open(path) as f:
+        for n, line in enumerate(f, 1):
+            if line.startswith("#") or not line.strip():
+                continue
+            c = line.rstrip("\n").split("\t")
+            try:
+                if len(c) != 11:
+                    raise ValueError("11 columns expected")
+                ins = tuple(tuple(int(v) for v in e.split(":")) for e in c[10].split(",") if e)
+                if any(len(i) != 3 for i in ins):
+                    raise ValueError("kind:location:count expected")
+                out[_parse_key(c)] = ins
+            except ValueError as e:
+                raise FormatError("%s line %d: %s" % (path, n, e))
+    return out
+
+
+def _pixel_fields(info):
+    if len(info) != PIX_INFO_SIZE:
+        raise FormatError("pixel input info of %d bytes (this Kyty stores %d)" % (len(info), PIX_INFO_SIZE))
+    interp = struct.unpack_from("<32I", info, 0)
+    return interp, struct.unpack_from("<I", info, PIX_INPUT_NUM)[0], struct.unpack_from("<I", info, PIX_CUSTOM_MASK)[0], info[PIX_PARAMETER_MODE]
+
+
+def link_aliases(pixel_info, inputs, mode="unpack"):
+    """ShaderLinkVertexPixelParameters(vertex, pixel) for a stored pixel input info and OUR pixel program's stage inputs ->
+    {destination location: source word} (empty: no aliases). mode = the profile's KYTY_PS_PER_VERTEX (PS_PER_VERTEX_MODES)."""
+    interp, input_num, custom, parameter_mode = _pixel_fields(pixel_info)
+
+    def mapped(i):
+        return interp[i] & PS_OFFSET_MASK if i < input_num else i
+
+    def flat(i):
+        return i < input_num and (interp[i] & PS_FLAT_SHADE) != 0 and not (i < 32 and custom & (1 << i))
+
+    active = [loc for kind, loc, _n in inputs if kind == INPUT_PARAMETER]
+    fields = {loc & 31: n for kind, loc, n in inputs if kind == INPUT_FIELD}
+    raw_vertex = mode == "raw" and parameter_mode != PARAMETER_MODE_RECTANGLE   # ShaderPixelRawVertexInputs (gs geometry aside)
+
+    def location(inp):                                     # ShaderPixelParameterLocation
+        if raw_vertex:
+            return mapped(inp)
+        used = [False] * 32
+        for a in active:
+            used[mapped(a) & 31] = True
+        group = {}
+        for a in active:
+            m = mapped(a)
+            g = m * 2 + flat(a)
+            if g not in group:
+                loc = m
+                if (g ^ 1) in group:
+                    loc = 0
+                    while loc < 32 and used[loc]:
+                        loc += 1
+                    if loc >= 32:
+                        raise FormatError("no free location for a relocated parameter")
+                group[g] = loc
+                used[loc] = True
+            if a == inp:
+                return group[g]
+        return mapped(inp)
+
+    flat_l = smooth_l = 0
+    for a in active:
+        bit = 1 << (mapped(a) & 31)
+        if flat(a):
+            flat_l |= bit
+        else:
+            smooth_l |= bit
+    aliases = {}
+    if flat_l & smooth_l:
+        for a in active:
+            src, dst = mapped(a), location(a)
+            if dst != src:
+                aliases[dst] = src
+    for loc in sorted(fields):                             # KYTY_PS_PER_VERTEX=unpack field slots
+        packed = fields[loc]
+        aliases[loc] = (packed & ~31 & 0xffffffff) | (mapped(packed & 31) & 31)
+    return aliases
+
+
+def vertex_alias_at(vertex_info):
+    """Where BuildStageStaticKey puts the alias block in this vertex row's static key (shaderVertexAliases.h)."""
+    if len(vertex_info) != VTX_INFO_SIZE:
+        raise FormatError("vertex input info of %d bytes (this Kyty stores %d)" % (len(vertex_info), VTX_INFO_SIZE))
+    lds, ucp = struct.unpack_from("<I", vertex_info, VTX_LDS)[0], struct.unpack_from("<I", vertex_info, VTX_UCP)[0]
+    return 8 + (lds != 0) + (ucp != 0)
+
+
+def with_aliases(static, at, aliases):
+    """The static key with its alias block (if any) replaced by ALIASES' block (none when empty)."""
+    s = list(static)
+    if at < len(s) and s[at] == ALIAS_TAG:
+        if at + 2 > len(s):
+            raise FormatError("malformed alias block")
+        n = bin(s[at + 1]).count("1")
+        if at + 2 + n > len(s):
+            raise FormatError("malformed alias block")
+        del s[at:at + 2 + n]
+    if aliases:
+        mask = 0
+        for d in aliases:
+            mask |= 1 << d
+        s[at:at] = [ALIAS_TAG, mask] + [aliases[d] for d in sorted(aliases)]
+    return tuple(s)
+
+
+def strip_aliases(static):
+    """The static key without an alias block (a vertex key's block starts at word 8, 9 or 10) -> (key, had_block)."""
+    for at in (8, 9, 10):
+        if at + 1 < len(static) and static[at] == ALIAS_TAG:
+            n = bin(static[at + 1]).count("1")
+            if at + 2 + n <= len(static):
+                return tuple(static[:at]) + tuple(static[at + 2 + n:]), True
+    return tuple(static), False
+
+
+def link_list(rows, perms, pipes, inputs, mode="unpack"):
+    """Per VS+PS pipeline: the vertex permutation re-keyed with the alias block of its pixel program. Rows and permutations are
+    appended (never removed: another pipeline may use the old one). -> (rows, perms, pipes, stats)."""
+    st = dict(pipelines=len(pipes), vs_ps=0, rectangle=0, other_stages=0, no_pixel_program=0, bad=0, unchanged=0, unchanged_with_aliases=0, linked=0, merged=0, out=0)
+    rows, perms = list(rows), list(perms)
+    row_index = {(r["head"], r["static"], r["info"]): i for i, r in enumerate(rows)}
+    perm_index = {(s, c, sp): i for i, (s, c, sp) in enumerate(perms)}
+
+    def pkey(perm):
+        """perm_key of a permutation (identity inputs, cursor, specialization) from the kept row bytes."""
+        s, cursor, spec = perms[perm]
+        head = rows[s]["head"]
+        h, udc, wave, udb, plain = struct.unpack_from("<QIIIB", head, len(head) - 21)
+        return (rows[s]["stage"], h, udc, struct.unpack_from("<I", head, 12)[0], wave, udb, plain, tuple(rows[s]["static"]), cursor, spec)
+
+    out, index = [], {}
+    for pipe in pipes:
+        new = pipe
+        stage_rows = [rows[perms[p][0]] if p < len(perms) and perms[p][0] < len(rows) else None for p, _pl, _b in pipe["stages"]]
+        kinds = [r["stage"] if r else None for r in stage_rows]
+        if kinds != [STAGE_VERTEX, STAGE_PIXEL]:
+            st["other_stages"] += 1
+        else:
+            st["vs_ps"] += 1
+            vrow, prow = stage_rows
+            try:
+                if struct.unpack_from("<I", vrow["info"], VTX_LOGICAL_STAGE)[0] != STAGE_VERTEX:
+                    raise LookupError("other")
+                if _pixel_fields(prow["info"])[3] == PARAMETER_MODE_RECTANGLE:
+                    raise LookupError("rectangle")         # a rectangle list's vertex stage is not linked: no aliases
+                ins = inputs.get(pkey(pipe["stages"][1][0]))
+                if ins is None:
+                    raise LookupError("no_pixel_program")
+                static = with_aliases(vrow["static"], vertex_alias_at(vrow["info"]), link_aliases(prow["info"], ins, mode))
+            except LookupError as e:
+                st["other_stages" if str(e.args[0]) == "other" else str(e.args[0])] += 1
+                static = None
+            except (FormatError, struct.error):
+                st["bad"] += 1
+                static = None
+            if static is not None and static == tuple(vrow["static"]):
+                st["unchanged"] += 1
+                st["unchanged_with_aliases"] += strip_aliases(static)[1]
+            elif static is not None:
+                st["linked"] += 1
+                vperm = pipe["stages"][0][0]
+                rk = (vrow["head"], static, vrow["info"])
+                if rk not in row_index:
+                    row_index[rk] = len(rows)
+                    rows.append(dict(vrow, static=static))
+                pk = (row_index[rk], perms[vperm][1], perms[vperm][2])
+                if pk not in perm_index:
+                    perm_index[pk] = len(perms)
+                    perms.append(pk)
+                new = dict(pipe, stages=[(perm_index[pk],) + tuple(pipe["stages"][0][1:])] + list(pipe["stages"][1:]))
+        ident = (tuple((p, pl) for p, pl, _b in new["stages"]), tuple(b for _p, _pl, b in new["stages"]), tuple(new["words"]))
+        if ident in index:
+            st["merged"] += 1
+            first = out[index[ident]]
+            first["levels"] = tuple(sorted(set(first["levels"]) | set(new["levels"])))
+            continue
+        index[ident] = len(out)
+        out.append(dict(new))
+    st["out"] = len(out)
+    return rows, perms, out, st
+
+
+def link_file(list_path, inputs_path, out_path, mode="unpack"):
+    with open(list_path, "rb") as f:
+        version, secs = K.read_sections(f.read())
+    by = {s["id"]: s for s in secs}
+    for sid in (SEC_SHADERS, SEC_PERMS, SEC_PIPES):
+        if sid not in by:
+            raise FormatError("%s: no section %d" % (list_path, sid))
+    rows, perms, pipes, st = link_list(decode_shader_rows(by[SEC_SHADERS]["raw"]), decode_perms(by[SEC_PERMS]["raw"]),
+                                       decode_pipes(by[SEC_PIPES]["raw"]), read_inputs(inputs_path), mode)
+    by[SEC_SHADERS]["raw"] = encode_shader_rows(rows)
+    by[SEC_PERMS]["raw"] = struct.pack("<I", len(perms)) + b"".join(struct.pack("<III", s, c, len(sp)) + sp for s, c, sp in perms)
+    by[SEC_PIPES]["raw"] = encode_pipes(pipes)
+    data = K.write_sections(version, secs, changed={SEC_SHADERS, SEC_PERMS, SEC_PIPES})
+    K.read_sections(data)
+    with open(out_path + ".tmp", "wb") as f:
+        f.write(data)
+    os.replace(out_path + ".tmp", out_path)
+    with open(out_path + ".link.txt", "w") as f:
+        f.write("kyrebind link: vertex rows re-keyed with their pixel program's alias block, LOCAL USE\n")
+        f.write("source %s sha256 %s\ninputs %s sha256 %s\ncodegen %s\nps_per_vertex %s\n" % (
+            os.path.basename(list_path), _sha(list_path), os.path.basename(inputs_path), _sha(inputs_path),
+            table_fingerprint(inputs_path) or "unknown", mode))
+        f.write("".join("%s %d\n" % kv for kv in sorted(st.items())))
+    return st
+
+
+# ---- carry: our list of an older game version -> rows of the new version (shadermig 9.2, static row builder) --------------
+# A recompiled shader keeps its permutation inputs: on the 01.007 -> 01.019 ASTRO pairs that both lists hold (594 vertex and 661
+# pixel stage rows), the static key differs only by the PS alias block (which `link` recomputes) for every vertex row and for 648
+# of 661 pixel rows; what changes is the code: its offset, size and hashes, and in 3 rows the user-data count. Those are fields
+# of the code, the same in every row of that code, so a row of the NEW code from any list of the new version (our harvest, a
+# retargeted list) gives them. The input info is not part of a permutation's identity (only its static key is), so the old
+# row's info is kept.
+_HEAD = "<IQIQQQQIQQQIBQIIIB"                              # file, offset, code size, 4 hashes, .., stage, kind, hash, udc, wave, udb, plain
+
+
+def row_hash(row):
+    return struct.unpack_from(_HEAD, row["head"])[13]
+
+
+def read_hash_map(path):
+    """old code hash -> new code hash (hex columns; '#' comments; an optional third column, the match class, is ignored)."""
+    out = {}
+    with open(path) as f:
+        for n, line in enumerate(f, 1):
+            if line.startswith("#") or not line.strip():
+                continue
+            c = line.split()
+            try:
+                out[int(c[0], 16)] = int(c[1], 16)
+            except (ValueError, IndexError):
+                raise FormatError("%s line %d: old_hash new_hash expected" % (path, n))
+    return out
+
+
+def donor_heads(donor_rows):
+    """code hash -> the row head most rows of that code carry (and how many distinct heads there were)."""
+    seen = collections.defaultdict(collections.Counter)
+    for row in donor_rows:
+        seen[row_hash(row)][row["head"]] += 1
+    return {h: (c.most_common(1)[0][0], len(c)) for h, c in seen.items()}
+
+
+def carry_list(rows, perms, pipes, hash_map, heads):
+    """Old rows -> rows of the new version's code; pipelines whose every stage carries are kept (state words, levels and
+    bindings hashes as recorded: `link` and `rebind` follow). -> (rows, perms, pipes, stats)."""
+    st = dict(rows=len(rows), rows_same_code=0, rows_new_code=0, rows_no_partner=0, rows_head_ambiguous=0,
+              pipelines=len(pipes), kept=0, dropped=0)
+    new_rows, ok = [], []
+    for row in rows:
+        h = row_hash(row)
+        target = h if h in heads else hash_map.get(h)
+        if target is None or target not in heads:
+            st["rows_no_partner"] += 1
+            new_rows.append(row)
+            ok.append(False)
+            continue
+        head, n = heads[target]
+        if struct.unpack_from(_HEAD, head)[11] != row["stage"]:
+            st["rows_no_partner"] += 1
+            new_rows.append(row)
+            ok.append(False)
+            continue
+        st["rows_same_code" if target == h else "rows_new_code"] += 1
+        st["rows_head_ambiguous"] += n > 1
+        new_rows.append(dict(row, head=head))
+        ok.append(True)
+    out = []
+    for pipe in pipes:
+        if all(p < len(perms) and perms[p][0] < len(ok) and ok[perms[p][0]] for p, _pl, _b in pipe["stages"]):
+            out.append(pipe)
+        else:
+            st["dropped"] += 1
+    used_perms = sorted({p for pipe in out for p, _pl, _b in pipe["stages"]})
+    used_rows = sorted({perms[p][0] for p in used_perms})
+    row_at = {r: i for i, r in enumerate(used_rows)}
+    perm_at = {p: i for i, p in enumerate(used_perms)}
+    st["kept"] = len(out)
+    return ([new_rows[r] for r in used_rows], [(row_at[perms[p][0]],) + tuple(perms[p][1:]) for p in used_perms],
+            [dict(p, stages=[(perm_at[s[0]],) + tuple(s[1:]) for s in p["stages"]]) for p in out], st)
+
+
+def carry_file(old_path, map_path, donor_paths, out_path):
+    with open(old_path, "rb") as f:
+        version, secs = K.read_sections(f.read())
+    by = {s["id"]: s for s in secs}
+    for sid in (SEC_SHADERS, SEC_PERMS, SEC_PIPES):
+        if sid not in by:
+            raise FormatError("%s: no section %d" % (old_path, sid))
+    donor_rows, donor_header = [], None
+    for path in donor_paths:
+        with open(path, "rb") as f:
+            _v, dsecs = K.read_sections(f.read())
+        dby = {s["id"]: s for s in dsecs}
+        if SEC_SHADERS not in dby:
+            raise FormatError("%s: no shaders section" % path)
+        donor_rows += decode_shader_rows(dby[SEC_SHADERS]["raw"])
+        if donor_header is None and 1 in dby:
+            donor_header = dby[1]["raw"]                   # title, version: the new game's
+    rows, perms, pipes, st = carry_list(decode_shader_rows(by[SEC_SHADERS]["raw"]), decode_perms(by[SEC_PERMS]["raw"]),
+                                        decode_pipes(by[SEC_PIPES]["raw"]), read_hash_map(map_path), donor_heads(donor_rows))
+    changed = {SEC_SHADERS, SEC_PERMS, SEC_PIPES}
+    if donor_header is not None and 1 in by:
+        by[1]["raw"] = donor_header
+        changed.add(1)
+    by[SEC_SHADERS]["raw"] = encode_shader_rows(rows)
+    by[SEC_PERMS]["raw"] = struct.pack("<I", len(perms)) + b"".join(struct.pack("<III", s, c, len(sp)) + sp for s, c, sp in perms)
+    by[SEC_PIPES]["raw"] = encode_pipes(pipes)
+    data = K.write_sections(version, secs, changed=changed)
+    K.read_sections(data)
+    with open(out_path + ".tmp", "wb") as f:
+        f.write(data)
+    os.replace(out_path + ".tmp", out_path)
+    with open(out_path + ".carry.txt", "w") as f:
+        f.write("kyrebind carry: rows of the old version re-pointed at the new version's code\n")
+        f.write("source %s sha256 %s\nmap %s sha256 %s\n" % (os.path.basename(old_path), _sha(old_path), os.path.basename(map_path), _sha(map_path)))
+        f.write("".join("donor %s sha256 %s\n" % (os.path.basename(p), _sha(p)) for p in donor_paths))
+        f.write("".join("%s %d\n" % kv for kv in sorted(st.items())))
+    return st
+
+
 # ---- the conversion ---------------------------------------------------------------------------------------------------------
 def split_words(pipe):
     sw = pipe["snapshot_words"]
@@ -446,11 +903,25 @@ def rebind_pipeline(pipe, stage_rows, device="apple", max_push=MAX_PUSH_DESCRIPT
 
 def rebind_list(shaders, perms, pipes, table, device="apple", max_push=MAX_PUSH_DESCRIPTORS):
     """-> (converted pipelines, merged where two records became one; stats)."""
-    st = dict(pipelines=len(pipes), converted=0, unchanged=0, no_module=0, bad=0, merged=0, out=0)
+    st = dict(pipelines=len(pipes), converted=0, unchanged=0, no_module=0, bad=0, merged=0, out=0, alias_twin=0)
+
+    def lookup(key):
+        """The table row of a permutation. A vertex key with a PS alias block that the table lacks takes the bindings of its
+        twin without the block: the block changes the outputs, never the descriptors (94 of 94 such pairs in the 01.019 union
+        program cache, 2026-12-01), so `link`ed rows convert without another table prepare."""
+        row = table.get(key)
+        if row is None and key[0] == STAGE_VERTEX:
+            bare, had = strip_aliases(key[7])
+            if had:
+                row = table.get(key[:7] + (bare,) + key[8:])
+                if row is not None:
+                    st["alias_twin"] += 1
+        return row
+
     out, index = [], {}
     for pipe in pipes:
         try:
-            rows = [table.get(perm_key(shaders, perms, perm)) for perm, _plain, _b in pipe["stages"]]
+            rows = [lookup(perm_key(shaders, perms, perm)) for perm, _plain, _b in pipe["stages"]]
             if any(r is None for r in rows):
                 st["no_module"] += 1
                 continue
@@ -566,6 +1037,36 @@ def main(argv):
             print("kyrebind: %(pipelines)d pipelines: %(converted)d converted, %(unchanged)d already ours, %(no_module)d without a module "
                   "in the table, %(bad)d unreadable; %(merged)d merged -> %(out)d written" % st)
             return 0 if st["out"] else 1
+        if len(argv) == 3 and argv[0] == "inputs":
+            with open(argv[1], "rb") as f:
+                inputs, st = program_cache_pixel_inputs(f.read())
+            write_inputs(inputs, argv[2], st["fingerprint"])
+            print("kyrebind: %(permutations)d pixel permutations of %(sources)d sources, %(unreadable)d unreadable, %(conflicting)d conflicting" % st)
+            return 0 if inputs else 1
+        if len(argv) >= 4 and argv[0] == "link":
+            mode, rest = "unpack", argv[4:]
+            while rest:
+                if rest[0] == "--ps-per-vertex" and len(rest) >= 2 and rest[1] in PS_PER_VERTEX_MODES:
+                    mode = rest[1]
+                else:
+                    raise FormatError("unknown option %s" % rest[0])
+                rest = rest[2:]
+            if _under_games(argv[3]) and os.environ.get("NPS5_LIST_REBIND_SHIP") != "1":
+                print("kyrebind: %s is in a games/ tree: a linked list is local until the USER decides (NPS5_LIST_REBIND_SHIP=1)" % argv[3], file=sys.stderr)
+                return 2
+            st = link_file(argv[1], argv[2], argv[3], mode)
+            print("kyrebind: %(pipelines)d pipelines, %(vs_ps)d vertex+pixel: %(linked)d linked (new vertex key), %(unchanged)d unchanged (%(unchanged_with_aliases)d with an alias block), "
+                  "%(no_pixel_program)d without a pixel program in the inputs, %(rectangle)d rectangle, %(bad)d unreadable; "
+                  "%(merged)d merged -> %(out)d written" % st)
+            return 0 if st["out"] else 1
+        if len(argv) == 5 and argv[0] == "carry":
+            if _under_games(argv[4]) and os.environ.get("NPS5_LIST_REBIND_SHIP") != "1":
+                print("kyrebind: %s is in a games/ tree: a carried list is local until checked (NPS5_LIST_REBIND_SHIP=1)" % argv[4], file=sys.stderr)
+                return 2
+            st = carry_file(argv[1], argv[2], [p for p in argv[3].split(",") if p], argv[4])
+            print("kyrebind: %(rows)d rows: %(rows_same_code)d same code, %(rows_new_code)d on the new code, %(rows_no_partner)d without a "
+                  "partner (%(rows_head_ambiguous)d with several donor heads); %(pipelines)d pipelines: %(kept)d kept, %(dropped)d dropped" % st)
+            return 0 if st["kept"] else 1
         if len(argv) == 3 and argv[0] == "compare":
             st = compare(argv[1], argv[2])
             print("kyrebind: reference %(reference)d records, %(reference_on_shared_stages)d on stages the converted list holds, "
