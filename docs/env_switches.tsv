@@ -1863,6 +1863,7 @@ KYTY_SHADER_WRITE_RETICK	nativeps5		titles/kyty-preset.env
 KYTY_SHORT_F32_HELPERS	kyty		src/graphics/shader/recompiler/CodegenOptions.cpp
 KYTY_SHORT_SLEEP_BLOCK	kyty		src/common/threads.cpp
 KYTY_SHUTDOWN_WAIT_MS	kyty		src/hybrid/kytyGpuBridge.cpp
+KYTY_SIDE_HOST_READBACK	kyty	command-processor side reads of GPU-written bytes copied on the host instead of waiting for the GPU backlog: 1 = when every writer completed, 2 = also wait for a submitted writer's own tick, 3 = count only; default off	src/graphics/host_gpu/renderer/cache/bufferCache.cpp
 KYTY_SIDE_QUEUE	kyty		src/graphics/presentation/window/vulkanWindow.cpp
 KYTY_SIM_FAULT_US	kyty		src/graphics/host_gpu/faultCost.cpp
 KYTY_SIM_PROTECT_PAGE_NS	kyty		src/graphics/host_gpu/faultCost.cpp
@@ -1997,6 +1998,7 @@ KYTY_UNIFORM_BUFFERS	kyty		src/graphics/shader/recompiler/CodegenOptions.cpp
 KYTY_UNIFORM_BUFFERS	nativeps5		titles/kyty-preset.env
 KYTY_UNIFORM_LANE_READS	kyty		src/graphics/shader/recompiler/CodegenOptions.cpp
 KYTY_UNITY_WARMUP_NOSKIP	kyty		src/graphics/host_gpu/renderer/renderDraw.cpp
+KYTY_UNMAP_HOT_DROP	kyty	1 = a guest unmap returns the range's hot pages to normal tracking (no later settle reads an unmapped page); default off	src/graphics/host_gpu/renderer/cache/bufferCache.cpp
 KYTY_UNMAP_STATS	kyty		src/graphics/host_gpu/renderer/renderContext.cpp
 KYTY_UPGRADE_FLUSH_HELD	kyty	1 (default) = after a cache upgrade the launch hold is released only after the replay-completion save (KK archive flush, driver cache, cache stamp) is written, so no frame (and no MetalFX compile) runs during the serialize; 0 = release first (old order)	src/graphics/host_gpu/renderer/pipeline/pipelineCache.cpp
 KYTY_UPLOAD_BATCH	kyty		src/graphics/host_gpu/renderer/context.cpp
@@ -2196,6 +2198,8 @@ NPS5_KK_RESIDENCY_AUDIT	kosmickrisp		vulkan/kk_cmd_draw.c
 NPS5_KK_RESIDENCY_LOCK	kosmickrisp	opt-in: serialises residency commits in KosmicKrisp; set by the PPSA07631 profile	vulkan/kk_queue.c
 NPS5_KK_SWITCH_TREE	kosmickrisp	opt-in: lowers large switch statements to a tree for Metal; set by the PPSA07631 profile	vulkan/kk_physical_device.c
 NPS5_KK_SWITCH_TREE	nativeps5	opt-in: lowers large switch statements to a tree for Metal; set by the PPSA07631 profile	kosmickrisp/tests/switchtree/run.sh
+NPS5_KK_TESS_EXACT_GRIDS	kosmickrisp	opt-in: exact compute grids for tessellated draws (indirect patch draws ran their vertex/control kernels too wide; leftover patch vertices shifted instances); patch 0046	vulkan/kk_cmd_draw.c
+NPS5_KK_TESS_EXACT_GRIDS	nativeps5	opt-in: exact compute grids for tessellated draws; patch 0046 pixel test	kosmickrisp/tests/tess/run.sh
 NPS5_KK_WORK	nativeps5		nps5.conf.example
 NPS5_KYPLST_TOOL	nativeps5		scripts/verify-pipeline-list.sh
 NPS5_KYTY_ALIAS	ps5recomp		pkg/runtime/modules/libSceAnyPS5/nps5_kyty.c
@@ -2281,6 +2285,13 @@ NPS5_PHYS_SUBSTEP_RELOCK	ps5recomp		pkg/runtime/modules/libSceAnyPS5/nps5_physsu
 NPS5_PHYS_SUBSTEP_WORLD	ps5recomp	physsub: 0 leaves the rigid-body world step untouched	pkg/runtime/modules/libSceAnyPS5/nps5_physsub.c
 NPS5_PHYS_SUBSTEP_WORLD_CLAMP	ps5recomp		pkg/runtime/modules/libSceAnyPS5/nps5_physsub.c
 NPS5_PHYS_SUBSTEP_WORLD_HZ	ps5recomp		pkg/runtime/modules/libSceAnyPS5/nps5_physsub.c
+NPS5_PKG	ps5recomp	the PS5 debug package that package-backed files (nps5pkgref/1 stubs) are read from; needs NPS5_PKGFSD (docs/m3/packaging.md)	pkg/runtime/kernel/vfs/nps5_pkgref.c
+NPS5_PKGFSD	ps5recomp	the nps5-pkgfsd helper binary (separate program, not in this project) serving NPS5_PKG over a pipe	pkg/runtime/kernel/vfs/nps5_pkgref.c
+NPS5_PKGFSD_PROCS	ps5recomp	package helper processes for concurrent readers (default 2, max 8)	pkg/runtime/kernel/vfs/nps5_pkgref.c
+NPS5_PKGFSD_TEST_BIN	ps5recomp	tools/pkgref_unit.sh: also test against this real helper binary on a synthetic package	tools/pkgref_unit.sh
+NPS5_PKGFSD_TIMEOUT_SEC	ps5recomp	seconds a package helper may take to reply before it is killed and the read fails with EIO (default 30, 0 = off)	pkg/runtime/kernel/vfs/nps5_pkgref.c
+NPS5_PKG_CACHE_DIR	ps5recomp	passed to the package helper as --cache-dir (its block index cache)	pkg/runtime/kernel/vfs/nps5_pkgref.c
+NPS5_PKG_CACHE_MIB	ps5recomp	passed to the package helper as --cache-mib (block cache; default 32)	pkg/runtime/kernel/vfs/nps5_pkgref.c
 NPS5_PPROF	ps5recomp		cmd/ps4-recomp/main.go
 NPS5_PREBUILD	anyps5		core/libs/prx/libSceAgcDriver/Execution/src/Driver/Presentation.cpp
 NPS5_PREBUILD_SCREEN	anyps5		core/libs/prx/libSceAgcDriver/Execution/src/Driver/Presentation.cpp
