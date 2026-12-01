@@ -475,7 +475,7 @@ def scenery_overlay(plan, p, opts, environ, scratch, app0, dry, gpu="kyty"):
     name = setting if not setting.startswith("custom:") else "custom-" + setting[7:]
     live = None
     if keys:
-        live = sc.Live(app0, scratch, p.id, catrows, fixes)
+        live = sc.Live(app0, scratch, p.id, catrows, fixes, sc.pkg_settings(plan.env))
         target = live.dir
     else:
         target = sc.overlay_dir(scratch, p.id, name, bool(fixes))
@@ -491,7 +491,7 @@ def scenery_overlay(plan, p, opts, environ, scratch, app0, dry, gpu="kyty"):
             cycle = [(x["preset"], dict(x["cats"])) for x in sets if x["preset"] in ("balanced", "performance")]
             sc.write_skip_table(_scene_paths(sc, scratch, p.id)[1], cycle, {c: mask.get(c, 100) for c in sc.CATS}, skips, catrows)
         else:
-            target, lines = sc.generate(app0, scratch, p.id, name if rows else "full", rows, fixes)
+            target, lines = sc.generate(app0, scratch, p.id, name if rows else "full", rows, fixes, sc.pkg_settings(plan.env))
         if user:
             merged = os.path.join(scratch, "scenery", p.id, "merged")
             target, left_out = sc.merge_overlay(target, user, merged)

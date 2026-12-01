@@ -32,12 +32,18 @@ Game note for the EU package build of ASTRO BOT. No game data is here and none i
 | `env` rows, `env_forbidden`, preset, memory, window, scene keys, `scenes.tsv`, `bench.tsv`, `smoke.tsv`, `pad/` | yes, unchanged (two cache-ID words name this title) | title-generic: no guest address in them |
 | `framerate_block` (real-time game speed) | yes, at the 01.019 address `0x93f0040` | the only block of its value pattern in 01.019; the runtime checks the layout before use |
 | `scenery` rows of the two Sky Garden files with the same sha256 in 01.019 | yes | the `src=` hash matches |
-| `scenery` rows of the Apes level and of the third Sky Garden file, the Apes `levelfix` row | no | those level files changed in 01.019 (re-derive) |
+| `scenery` rows of the Apes level and of the third Sky Garden file, the Apes `levelfix` row | re-derived (same keys, new `src=`) | those level files changed in 01.019; on 01.019 the same objects match (Apes: 1,058 removed by `reduced`; the Sky Garden file: 549 / 761 / 333 as in 01.007) and the level fix finds the same delay trigger (same object id, class, value 0.6 and trigger chain) |
 | recompiler patch point fast lighting | yes, re-found: 01.019 site `0x73b4522` in function `0x73b43d0` (ps5recomp `profiles/patches/PPSA21567.json`) | located by the byte signature AstroHybrid v1.2.33 publishes for 01.019 (credit below), asserted by the function's SHA-256 |
 | `patches.py` cuts (`dr`, `mode`, `nt`, `gi`, `lowres`), patch points upscaling and render scale, physics substep and diagnostics tables, tier-1 seeds | no | guest-address keyed; in 01.019 the functions moved and most changed (re-find by instruction, then re-validate) |
 | `pipelines.kyplst` | rebuilt | the 01.007 list retargeted to the 01.019 executable (392 of 1239 shaders found there, 302 pipelines) merged with the 01.019 harvest |
 | Metal key lists (`metal-*.tsv`, `fast-math-deny.txt`, key guards) | yes | keyed by shader hash and checked against the player's own dump at prepare time; a key that is not in 01.019 is simply not used |
 | `validated.tsv`, `lineage` rows of 01.007 | no | evidence of the other build |
+
+## Known issues
+
+| Issue | Where | Cause | State |
+|---|---|---|---|
+| Soft-lock on the 6th catch in "Apes on the Loose": the ape bar stays stuck and the rescue animation does not play | `hero_ape_escape` | the same as in 01.007 ([PPSA21564](../PPSA21564/README.md), `levelfix`): the delay before the statue sequence (0.6 s) runs out before the rescue presentation at our frame rates | Fixed by the profile's `levelfix` row for the 01.019 level file (0.6 s -> 8.0 s; default on, `NPS5_LEVELFIX=0` turns it off). `nps5 run` writes the changed copy (a package-backed level file is read through `nps5-pkgfsd`) and logs `scenery: level fixes: hero_ape_escape: generated (fixed EnterDelay ...)`; another level-file version gets no overlay and one warning |
 
 Credit: the 01.019 code sites (non-tiled lighting, dynamic resolution, cloth, Havok contact, Garlic pool and
 command-buffer sites) were located with the byte signatures published by AstroHybrid v1.2.33 (imnotsharingmyname,

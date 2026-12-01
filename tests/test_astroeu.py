@@ -8,8 +8,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 spec = importlib.util.spec_from_file_location("game", os.path.join(HERE, "..", "games", "game.py"))
 game = importlib.util.module_from_spec(spec); spec.loader.exec_module(game)
 EU, JP = "PPSA21567", "PPSA21564"
-# level-file sha256 prefixes verified unchanged in 01.019 (box 3, hashes only)
-EU_SRC_OK = ("3819560bb4b3b6a5", "b2d5f51399aa8c0c")
+# level-file sha256 prefixes of 01.019 (box 3, hashes only): two Sky Garden files unchanged since 01.007, and the two files that
+# changed (the Apes level, the third Sky Garden file) whose rows were re-derived on 01.019
+EU_SRC_OK = ("3819560bb4b3b6a5", "b2d5f51399aa8c0c", "b9e4fc7ba22ff4de", "f844e2822fb48760")
+JP_ONLY_SRC = ("717419584dc68f62", "6ef47d87f9abca7e")      # 01.007 files that changed in 01.019: never in this profile
 
 
 def prof(tid):
@@ -63,14 +65,25 @@ class AstroEUProfile(unittest.TestCase):
 
     def test_no_rows_of_changed_level_files(self):
         p = prof(EU)
-        self.assertEqual(p.get("levelfix"), [])
-        sc = p.get("scenery")
-        self.assertTrue(sc)
-        for r in sc:
+        rows = p.get("scenery") + p.get("levelfix")
+        self.assertTrue(p.get("scenery"))
+        for r in rows:
             src = [c for c in r if c.startswith("src=")][0][4:]
-            self.assertTrue(src.startswith(EU_SRC_OK), r[:3])
+            self.assertTrue(src.startswith(EU_SRC_OK), r[:3]); self.assertFalse(src.startswith(JP_ONLY_SRC), r[:3])
         fb = p.get("framerate_block")
         self.assertEqual(len(fb), 1); self.assertIn("build=01.019", " ".join(fb[0]))
+
+    def test_scenery_rows_cover_the_same_levels_files_and_keys_as_0107(self):
+        # re-derived rows keep every (level, category, file, keys) of 01.007; only src= is the 01.019 file
+        key = lambda r: tuple(c for c in r if not c.startswith("src="))
+        self.assertEqual(sorted(map(key, prof(JP).get("scenery"))), sorted(map(key, prof(EU).get("scenery"))))
+        self.assertEqual(len(prof(JP).get("scenery")), len(prof(EU).get("scenery")))
+
+    def test_level_fix_row_is_the_0119_file(self):
+        lf = prof(EU).get("levelfix")
+        self.assertEqual(len(lf), 1)
+        self.assertIn("src=b9e4fc7ba22ff4deb5afdf2d20bb65d6bb1a9439a9969ebf31f0bbc266190ce7", lf[0])
+        self.assertEqual([c for c in lf[0] if not c.startswith("src=")], [c for c in prof(JP).get("levelfix")[0] if not c.startswith("src=")])
 
 
 if __name__ == "__main__":
