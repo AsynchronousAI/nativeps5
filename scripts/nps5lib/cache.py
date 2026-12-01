@@ -33,13 +33,16 @@ KK_LIBCACHE_DIR (KK's library cache) is set to <cache dir>/kk-libcache. `prepare
 $NPS5_KK_LIBCACHE_BUILD (default scripts/kk-libcache-build.sh) <dir> <jobs> builds it into metallibs, pass 2 starts again from an empty
 cache and a fresh Metal cache id with the metallibs in place. (KK's Metal archive keys a pipeline on its library: a pipeline built from
 a source-compiled library never hits when the same shader is later loaded from a metallib, so only pass 2's archive is kept.)
+A stopped `prepare` is CONTINUED by the next one (prepresume, prepstate.py): <dir>/prepare.state records each stage boundary for the
+list sha + codegen fingerprint, the dir is kept (programs.bin, collected MSL, metallibs, archive) and a resumed pass shows
+"resuming (N of M already prepared)" on the card; a list / stack change or a torn record starts clean. NPS5_PREPARE_RESUME=0: off.
 After a successful `prepare`, cachezip.py compresses the finished cache dir with APFS LZFSE (about 2x smaller) unless NPS5_CACHE_COMPRESS=0 (default on).
 `merge` and `share` export the journals against the shipped list (`--base`): a session played with a list journals only the shaders the
 list did not hold, so without it every recorded pipeline with a list shader is dropped (NPS5_CACHE_EXPORT_BASE=0: the old export;
 code=ue5 titles: only with =1). NPS5_CACHE_IDENTITY_ALIASES=1 adds `--identity-aliases` (journal records of older builds; needs a tool
 that knows the option).
 Tool: $NPS5_KYPLST_TOOL, else <kyty>/build-arm64/kyty_pipeline_list. Exit codes: 0 ok, 1 failed / stale, 2 usage."""
-import hashlib, importlib.util, os, re, shlex, shutil, subprocess, sys, threading, time
+import hashlib, importlib.util, json, os, re, shlex, shutil, signal, subprocess, sys, threading, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
@@ -47,6 +50,7 @@ sys.path.insert(0, HERE)
 import run as runmod  # noqa: E402
 import metal as metalmod  # noqa: E402
 import kyplst as kyplstmod  # noqa: E402
+import prepstate  # noqa: E402
 
 STALL_MS = 250.0
 # v14prep: the driver cache file cap the replay limit is sized for. Kyty discards a driver cache above KYTY_DRIVER_CACHE_MAX_MB (its
@@ -465,6 +469,12 @@ def status(ctx):
         mline = ["  Metal shaders: %d generated kernels, %d graphics pairs%s" % (ms, gs, "" if metalmod.enabled(ctx.environ) else " (off: NPS5_METAL_SHADERS=0)")] if ms or gs or prep.get("metal_shaders") else []
         return "prepared", lines + ["  prepared %s (%s pipelines): %s" % (prep.get("date", "?"), prep.get("pipelines", "?"), ctx.dir)] + mline
     if os.path.isdir(ctx.dir):
+        rs = prepstate.read(ctx.dir) if prepstate.enabled(ctx.environ) else None
+        if rs and rs.get("stage") in prepstate.RESUMABLE and rs.get("list") == ctx.list_sha:
+            done = [rs.get(k) for k in ("p2_done", "p2_total")] if rs["stage"] in ("pass2", "pass2-done", "final-done") else [rs.get("p1_done"), rs.get("p1_total")]
+            n = prepstate.card_note(*done)
+            return "partial", lines + ["  %s: a prepare was stopped at stage %s%s; `nps5 cache prepare %s` continues it" % (
+                ctx.dir, rs["stage"], " (%s)" % n.replace("resuming (", "").rstrip(")") if n else "", ctx.tid)]
         return "partial", lines + ["  %s exists without a good prepared.tsv: run nps5 cache prepare %s" % (ctx.dir, ctx.tid)]
     others = []
     if os.path.isdir(ctx.root):
@@ -925,12 +935,23 @@ def progress_line(text):
     return m[-1].strip()[:110] if m else ""
 
 
+REPLAY_COUNT_RE = re.compile(r"Pipeline replay: (\d+)/(\d+)")
+
+
+def replay_counts(line):
+    """'Pipeline replay: 512/1544 (33%): ...' -> (512, 1544); None for any other line."""
+    m = REPLAY_COUNT_RE.search(line or "")
+    return (int(m.group(1)), int(m.group(2))) if m else None
+
+
 class ProgressTail(threading.Thread):
     """While a prepare pass runs, print its newest progress line to the terminal every few seconds (the window shows the same count on
-    the loading card). Reads the tail of run.out / run.err of the run folder; never fails the prepare."""
-    def __init__(self, run_dir, label, every=5.0, out=None):
+    the loading card). Reads the tail of run.out / run.err of the run folder; never fails the prepare. on_line(line) (prepresume) is
+    called with each new line, so the prepare can record how far the pass got."""
+    def __init__(self, run_dir, label, every=5.0, out=None, on_line=None):
         super().__init__(daemon=True)
         self.run_dir, self.label, self.every, self.out, self.stop, self.last = run_dir, label, every, out or sys.stdout, threading.Event(), ""
+        self.on_line, self.t0 = on_line, time.time()
 
     def poll(self, since=0.0):
         best = ""
@@ -949,12 +970,25 @@ class ProgressTail(threading.Thread):
         return best
 
     def run(self):
-        t0 = time.time()
         while not self.stop.wait(self.every):
-            line = self.poll(t0 - 2)
+            line = self.poll(self.t0 - 2)
             if line and line != self.last:
                 self.last = line
                 print("prepare: %s: %s" % (self.label, line), file=self.out, flush=True)
+                self._hook(line)
+
+    def _hook(self, line):
+        if self.on_line:
+            try:
+                self.on_line(line)
+            except Exception:
+                pass
+
+    def final(self):
+        """After the pass: hand its last progress line to on_line once more (a pass shorter than one poll period has none yet)."""
+        line = self.poll(self.t0 - 2)
+        if line:
+            self._hook(line)
 
     def done(self):
         self.stop.set()
@@ -976,6 +1010,109 @@ def pending_lib_count(lcdir):
         return len([f for f in os.listdir(os.path.join(lcdir, "msl")) if f.endswith(".metal") and f[:-6] not in have])
     except OSError:
         return 0
+
+
+def count_libs(lcdir):
+    """metallibs in KK's library cache (<lcdir>/lib/*.metallib)."""
+    try:
+        return len([f for f in os.listdir(os.path.join(lcdir, "lib")) if f.endswith(".metallib")])
+    except OSError:
+        return 0
+
+
+def count_msl(lcdir):
+    """collected shader texts in KK's library cache (<lcdir>/msl/*.metal)."""
+    try:
+        return len([f for f in os.listdir(os.path.join(lcdir, "msl")) if f.endswith(".metal")])
+    except OSError:
+        return 0
+
+
+PASS1_LOG = "prepare-pass1.kklog"
+KK_LINE = "[kk-mslinject]"
+
+
+def keep_kk_lines(text, path):
+    """prepresume: append the KosmicKrisp `[kk-mslinject]` lines of a pass-1 run log to <dir>/prepare-pass1.kklog. The Metal step
+    reads its `seen` keys from them; a pass 1 that was interrupted and resumed is spread over several runs (the resumed run logs
+    only part of them), so the lines of every attempt are kept. Only those lines: the file stays small."""
+    try:
+        with open(path, "a") as f:
+            for line in text.splitlines():
+                if KK_LINE in line:
+                    f.write(line + "\n")
+    except OSError:
+        pass
+
+
+def smst_ok(mst):
+    """True when the Metal step's stats can go into the resume record (JSON)."""
+    try:
+        json.dumps(mst)
+        return True
+    except (TypeError, ValueError):
+        return False
+
+
+def feed_store_enabled(environ):
+    """NPS5_PREPARE_FEED_STORE=1 (default off until a box 3 A/B): while pass 1 runs, build the shader texts it has collected so far
+    into the metallib store (only the store, not the cache dir's lib/), so a stopped first prepare keeps its Metal libraries even
+    when its dir is later started clean, and the library build after pass 1 clones most of them instead of compiling."""
+    return (environ.get("NPS5_PREPARE_FEED_STORE") or "0") == "1"
+
+
+class StoreFeeder(threading.Thread):
+    """prepresume: during pass 1, every NPS5_PREPARE_FEED_STORE_S seconds (default 60) run the library builder in store-only mode
+    (NPS5_LIBCACHE_STORE_ONLY=1, NPS5_PREPARE_FEED_STORE_JOBS jobs, default 2) over the collected texts. finish() stops it: a build
+    that is still running is ended (its process group gets SIGTERM; the builder renames only finished metallibs into the store).
+    popen is injectable for tests."""
+    def __init__(self, ctx, lcdir, store, popen=subprocess.Popen, every=None):
+        super().__init__(daemon=True)
+        e = ctx.environ
+        self.cmd = ["bash", libcache_builder(ctx), lcdir, e.get("NPS5_PREPARE_FEED_STORE_JOBS") or "2"]
+        self.env = dict(e, NPS5_METALLIB_STORE=store, NPS5_LIBCACHE_STORE_ONLY="1")
+        self.popen, self.stop, self.proc, self.runs = popen, threading.Event(), None, 0
+        try:
+            self.every = float(every if every is not None else (e.get("NPS5_PREPARE_FEED_STORE_S") or 60))
+        except ValueError:
+            self.every = 60.0
+        self.lock = threading.Lock()
+
+    def run(self):
+        while not self.stop.wait(self.every):
+            with self.lock:
+                if self.stop.is_set():
+                    break
+                try:
+                    self.proc = self.popen(self.cmd, env=self.env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+                except OSError:
+                    return
+                self.runs += 1
+            try:
+                self.proc.wait()
+            except Exception:
+                pass
+            with self.lock:
+                self.proc = None
+
+    def finish(self):
+        with self.lock:
+            self.stop.set()
+            p = self.proc
+            if p is not None and p.poll() is None:
+                try:
+                    os.killpg(p.pid, signal.SIGTERM)
+                except (OSError, AttributeError):
+                    try:
+                        p.terminate()
+                    except Exception:
+                        pass
+        if p is not None:
+            try:
+                p.wait(timeout=30)
+            except Exception:
+                pass
+        self.join(5)
 
 
 def build_libcache(ctx, lcdir, runner, label="prepare: "):
@@ -1005,13 +1142,14 @@ def run_libraries(rd):
     return parse_check(run_logs(rd), [])["libraries"]
 
 
-def final_passes(rd, cmd, one_pass, build_libs, label, max_passes=FINAL_PASSES_MAX):
+def final_passes(rd, cmd, one_pass, build_libs, label, max_passes=FINAL_PASSES_MAX, first_libs=None):
     """While the last pass in rd compiled libraries from source (KK `libraries N`, N > 0): build their metallibs, then one more
     prepare-mode pass of `cmd` (+ KYTY_PIPELINE_JOURNAL_FORCE=1) so the archive holds those pipelines built from the metallibs.
-    At most max_passes. -> (rc, passes run). The library build is the caller's (build_libs)."""
+    At most max_passes. -> (rc, passes run). The library build is the caller's (build_libs). first_libs (prepresume): the count of the
+    pass before, recorded by an interrupted prepare (rd then holds the interrupted pass's log, not pass 2's)."""
     n, rc = 0, 0
     while n < max_passes:
-        libs = run_libraries(rd)
+        libs = first_libs if (n == 0 and first_libs is not None) else run_libraries(rd)
         if not libs:
             break
         build_libs()
@@ -1128,66 +1266,197 @@ def cmd_prepare(ctx, o, runner):
     # is the one later runs hit. Only pass 2's archive is kept. No builder, or nothing collected = a single pass, as before.
     rd = os.path.join(ctx.scratch, "runs", ctx.tid, "cache-prepare")
 
-    def one_pass(label, cmd=cmd):
+    # prepresume (v1.4.6, prepstate.py): <dir>/prepare.state names the stage boundary this prepare reached, for this list and this
+    # codegen fingerprint. A prepare that was stopped (the player quit, a timed run ended) is continued from there on the KEPT dir
+    # instead of a wipe; Kyty resumes its own stores (stamp `preparing`). NPS5_PREPARE_RESUME=0: every prepare starts clean.
+    resume_on = prepstate.enabled(ctx.environ)
+    flags = dict(collect_gate=int(gate(ctx.environ, "COLLECT_ONLY")), single=int(bool(o.get("single"))), compact=int(gate(ctx.environ, "COMPACT")),
+                 final=int(final_pass_enabled(ctx.environ)), keep1=ctx.environ.get("NPS5_PREPARE_KEEP_PASS1", ""), builder=int(bool(libcache_builder(ctx))))
+    fp = prepstate.fingerprint(ctx.identity(), words, flags)
+    st_old = prepstate.read(ctx.dir) if resume_on and os.path.isdir(ctx.dir) else None
+    at, why = prepstate.resume_point(st_old, ctx.list_sha, fp) if resume_on else (None, "off")
+    if resume_on and at is None and os.path.isfile(os.path.join(ctx.dir, prepstate.STATE_FILE)) and (st_old is None or st_old.get("stage") != "done"):
+        print("prepare: not resuming the earlier prepare: %s; starting clean" % why, flush=True)
+    order = prepstate.STAGES
+    lock = threading.Lock()
+    st = {}
+
+    def todo(reached):
+        """True while the work that ends at stage `reached` is still to do (always on a clean start)."""
+        return at is None or order.index(at) < order.index(reached)
+
+    def save(stage=None, **kw):
+        if not resume_on:
+            return
+        with lock:
+            st.update(kw)
+            if stage:
+                st["stage"] = stage
+            try:
+                prepstate.write(ctx.dir, st)
+            except (OSError, ValueError) as e:
+                print("prepare: warning: resume record not written (%s)" % e, flush=True)
+
+    def progress(which):
+        def hook(line):
+            c = replay_counts(line)
+            if not c:
+                return
+            done0 = int(st.get(which + "_done", 0) or 0) if str(st.get(which + "_total")) == str(c[1]) else 0
+            if c[0] > done0:          # a resumed pass counts from 0 again (Kyty replays the whole list as cache hits): keep the best
+                save(**{which + "_done": str(c[0]), which + "_total": str(c[1])})
+        return hook
+
+    note = [""]
+
+    def one_pass(label, cmd=cmd, which=None, force=False):
         # The window shows the loading card ("PREPARING SHADERS X / T") for the whole pass; the terminal gets the same count.
         print("prepare: %s: building the shader list; a window with the progress card is open, the game does not start" % label, flush=True)
-        tail = ProgressTail(rd, label); tail.start()
+        if note[0]:
+            cmd = cmd + ["--env", "KYTY_PREPARE_CARD_NOTE=%s" % note[0]]
+            note[0] = ""
+        if force:
+            cmd = cmd + ["--env", "%s=%s" % JOURNAL_FORCE]
+        tail = ProgressTail(rd, label, on_line=progress(which) if which and resume_on else None); tail.start()
         try:
             return _call(cmd, ctx, runner)
         finally:
             tail.done()
+            if which and resume_on:
+                tail.final()
 
-    # prepfast S4: with NPS5_PREPARE_INCREMENTAL a dir that was prepared for this codegen stack (the key leaves the list out) is KEPT: the
-    # archive, the metallibs and Kyty's own caches stay, and only what the new list adds is built. A dir that was never prepared, or
-    # whose prepare failed, starts fresh as before.
-    prev = read_kv(os.path.join(ctx.dir, "prepared.tsv")) if ctx.incremental else None
-    reuse = bool(prev and prev.get("key") == ctx.key and prev.get("rc") == "0" and os.path.isdir(ctx.dir))
-    # prepfast S2: pass 1 only COLLECTS the MSL (no library or pipeline compile whose result pass 2 would throw away). A reused dir is
-    # always collected-only: its archive is final and pass 1 must not add entries built from source libraries.
-    collect = (gate(ctx.environ, "COLLECT_ONLY") or reuse) and not o.get("single") and bool(libcache_builder(ctx))   # no builder / one pass: nothing would ever be compiled
-    compact = gate(ctx.environ, "COMPACT")
-    cmd1 = run_cmd(ctx.tid, "cache-prepare", None, o["secs"] or PREPARE_SECS, words + [("KK_MSL_COLLECT_ONLY", "1")]) if collect else cmd
+    def resume_line(what, done, total, unit="already prepared"):
+        n = prepstate.card_note(done, total)
+        print("prepare: resuming %s%s" % (what, " (%s of %s %s)" % (done, total, unit) if n else ""), flush=True)
+        return n
+
     # prepfast S5: the LAST prepare pass writes one archive segment (KK compact mode) instead of dozens; the sync flush above writes it
+    compact = gate(ctx.environ, "COMPACT")
     cwords = [("KK_PIPELINE_ARCHIVE_COMPACT", "1")] if compact and not o.get("single") else []
-    if reuse:
-        print("prepare: incremental: %s is kept (list %s -> %s); only new pipelines are built" % (ctx.dir, (prev.get("list") or "?")[:12], ctx.list_sha[:12]), flush=True)
+    p1log = os.path.join(ctx.dir, PASS1_LOG)
+    if at is not None:
+        st.update(st_old)
+        st["resumes"] = str(int(st.get("resumes", "0") or 0) + 1)
+        collect = st.get("collect") == "1"
+        print("prepare: an interrupted prepare of this list and stack is continued (%s, resume %s); nothing it built is thrown away" % (
+            why, st["resumes"]), flush=True)
     else:
-        fresh_dir()
-    nseed = seed_libs()
-    if nseed:
-        print("prepare: %d metallibs from earlier prepares are reused (only new shaders are compiled)" % nseed, flush=True)
-    rc = one_pass("pass 1 of 2" if not o.get("single") else "pass 1", cmd1)
-    if rc == 0:
-        print("prepare: building Metal libraries from the collected shaders (no window; this takes a few minutes on a first prepare)", flush=True)
-    newlibs = pending_libs() if rc == 0 else 0           # MSL KK had to compile from source in pass 1 (no metallib for its key yet)
-    nlib = build_libs() if rc == 0 else 0
-    mst = metal_step(ctx, runner, rd) if rc == 0 and mlist else None
-    passes = 1
-    # prepfast: when every shader of pass 1 was LOADED from a metallib (seeded from the store: nothing new to build), pass 1's archive
-    # is already the one later runs hit, so a fresh pass 2 would redo ~1,600 identical pipeline compiles. Keep the directory then: with
-    # no generated kernels pass 2 is skipped, with them it only adds the kernel pipelines (everything else is an archive hit).
-    # NPS5_PREPARE_KEEP_PASS1=0 restores the always-fresh pass 2.
-    keep1 = rc == 0 and nlib > 0 and newlibs == 0 and not o.get("single") and ctx.environ.get("NPS5_PREPARE_KEEP_PASS1") != "0"
-    if keep1 and not (mst and mst.get("written")):
-        print("prepare: pass 1 loaded all %d shaders from metallibs (nothing new to compile): its cache is final, pass 2 skipped" % nlib)
-        if cwords:
-            print("prepare: compaction pass: every pipeline is an archive hit, the archive is rewritten as one segment", flush=True)
-            rc = one_pass("compaction pass", run_cmd(ctx.tid, "cache-prepare", None, o["secs"] or PREPARE_SECS, words + cwords)); passes = 2
-    elif rc == 0 and nlib > 0 and not o.get("single"):
-        if keep1:
-            print("prepare: pass 1 loaded all %d shaders from metallibs; pass 2 only adds the generated kernels to the same cache" % nlib)
+        # prepfast S4: with NPS5_PREPARE_INCREMENTAL a dir that was prepared for this codegen stack (the key leaves the list out) is KEPT: the
+        # archive, the metallibs and Kyty's own caches stay, and only what the new list adds is built. A dir that was never prepared, or
+        # whose prepare failed, starts fresh as before.
+        prev = read_kv(os.path.join(ctx.dir, "prepared.tsv")) if ctx.incremental else None
+        reuse = bool(prev and prev.get("key") == ctx.key and prev.get("rc") == "0" and os.path.isdir(ctx.dir))
+        # prepfast S2: pass 1 only COLLECTS the MSL (no library or pipeline compile whose result pass 2 would throw away). A reused dir is
+        # always collected-only: its archive is final and pass 1 must not add entries built from source libraries.
+        collect = (gate(ctx.environ, "COLLECT_ONLY") or reuse) and not o.get("single") and bool(libcache_builder(ctx))   # no builder / one pass: nothing would ever be compiled
+        if reuse:
+            print("prepare: incremental: %s is kept (list %s -> %s); only new pipelines are built" % (ctx.dir, (prev.get("list") or "?")[:12], ctx.list_sha[:12]), flush=True)
         else:
-            print("prepare: pass 1 done (%d metallibs); pass 2 re-prepares with them" % nlib)
-            fresh_dir(keep_libcache=True, keep_archive=collect)      # collect-only pass 1 built nothing from source: its archive is valid and stays
-        cmd2 = cmd
-        if mst and mst.get("written"):
-            # pass 2 compiles every generated kernel once, synchronously, under the progress card; KK collects its MSL, so the
-            # library build below makes its metallib and normal starts only load it (asynchronously)
-            mw = override_pass_words(ctx)
-            cmd2 = run_cmd(ctx.tid, "cache-prepare", None, o["secs"] or PREPARE_SECS, words + mw + cwords)
-        elif cwords:
-            cmd2 = run_cmd(ctx.tid, "cache-prepare", None, o["secs"] or PREPARE_SECS, words + cwords)
-        rc = one_pass("pass 2 of 2", cmd2); passes = 2
+            fresh_dir()
+        st.update(list=ctx.list_sha, fp=fp, collect="1" if collect else "0", resumes="0", passes="1", started=str(int(t0)))
+    cmd1 = run_cmd(ctx.tid, "cache-prepare", None, o["secs"] or PREPARE_SECS, words + [("KK_MSL_COLLECT_ONLY", "1")]) if collect else cmd
+
+    rc = 0
+    newlibs = int(st.get("newlibs", "1") or 1)
+    if todo("pass1-done"):
+        if at == "pass1":
+            # the kept dir: no reseed (pass 1's archive entries are keyed on the libraries the first attempt had), texts KosmicKrisp
+            # left without complete options are dropped so it collects them again
+            dropped = prepstate.sanitize_msl(os.path.join(lcdir, "msl"))
+            if dropped:
+                print("prepare: %d collected shader texts were cut off by the interruption; they are collected again" % len(dropped), flush=True)
+            note[0] = resume_line("pass 1", st.get("p1_done"), st.get("p1_total"))
+            st["p1_resumed"] = "1"
+        else:
+            nseed = seed_libs()
+            if nseed:
+                print("prepare: %d metallibs from earlier prepares are reused (only new shaders are compiled)" % nseed, flush=True)
+            if resume_on:
+                with open(p1log, "w"):
+                    pass
+        save("pass1")
+        feeder = StoreFeeder(ctx, lcdir, store) if feed_store_enabled(ctx.environ) and store and libcache_builder(ctx) else None
+        if feeder:
+            feeder.start()
+        try:
+            rc = one_pass("pass 1 of 2" if not o.get("single") else "pass 1", cmd1, which="p1", force=at == "pass1")
+        finally:
+            if feeder:
+                feeder.finish()
+        if resume_on:
+            keep_kk_lines(run_logs(rd), p1log)
+        if rc == 0:
+            newlibs = pending_libs()           # MSL KK had to compile from source in pass 1 (no metallib for its key yet)
+            save("pass1-done", newlibs=str(newlibs))
+    p1_logs = None
+    if resume_on:
+        try:
+            p1_logs = open(p1log, errors="replace").read()
+        except OSError:
+            p1_logs = None
+
+    nlib, mst = 0, None
+    if rc == 0 and todo("libs-done"):
+        if at == "pass1-done":
+            have, coll = count_libs(lcdir), count_msl(lcdir)
+            resume_line("the Metal library build", min(have, coll), coll, "already built")
+        print("prepare: building Metal libraries from the collected shaders (no window; this takes a few minutes on a first prepare)", flush=True)
+        nlib = build_libs()
+        mst = metal_step(ctx, runner, rd, logs=p1_logs) if mlist else None
+        # prepfast: when every shader of pass 1 was LOADED from a metallib (seeded from the store: nothing new to build), pass 1's archive
+        # is already the one later runs hit, so a fresh pass 2 would redo ~1,600 identical pipeline compiles. Keep the directory then: with
+        # no generated kernels pass 2 is skipped, with them it only adds the kernel pipelines (everything else is an archive hit).
+        # NPS5_PREPARE_KEEP_PASS1=0 restores the always-fresh pass 2. A pass 1 that was resumed never qualifies: its first attempt
+        # compiled from source what a later attempt may have found as a metallib.
+        keep1 = nlib > 0 and newlibs == 0 and not o.get("single") and ctx.environ.get("NPS5_PREPARE_KEEP_PASS1") != "0" and st.get("p1_resumed") != "1"
+        try:
+            json.dumps(mst)
+            smst = mst
+        except (TypeError, ValueError):
+            smst = None
+        save("libs-done", mst=smst, keep1="1" if keep1 else "0", nlib=str(nlib))
+    elif rc == 0:
+        nlib = count_libs(lcdir)
+        mst = st.get("mst")
+        if mst is None and mlist and at == "libs-done":
+            mst = metal_step(ctx, runner, rd, logs=p1_logs)
+        keep1 = st.get("keep1") == "1"
+    else:
+        keep1 = False
+    passes = int(st.get("passes", "1") or 1)
+    written = bool(mst and mst.get("written"))
+    kind = None                                          # what follows pass 1: None, "compact" (keep1 + compaction) or "full" (pass 2)
+    if rc == 0 and keep1 and not written:
+        kind = "compact" if cwords else None
+    elif rc == 0 and nlib > 0 and not o.get("single"):
+        kind = "full"
+    cmd2 = cmd
+    if written:
+        # pass 2 compiles every generated kernel once, synchronously, under the progress card; KK collects its MSL, so the
+        # library build below makes its metallib and normal starts only load it (asynchronously)
+        cmd2 = run_cmd(ctx.tid, "cache-prepare", None, o["secs"] or PREPARE_SECS, words + override_pass_words(ctx) + cwords)
+    elif cwords:
+        cmd2 = run_cmd(ctx.tid, "cache-prepare", None, o["secs"] or PREPARE_SECS, words + cwords)
+
+    if rc == 0 and keep1 and not written and todo("pass2-done"):
+        print("prepare: pass 1 loaded all %d shaders from metallibs (nothing new to compile): its cache is final, pass 2 skipped" % nlib)
+        if kind == "compact":
+            print("prepare: compaction pass: every pipeline is an archive hit, the archive is rewritten as one segment", flush=True)
+            save("pass2")
+            rc = one_pass("compaction pass", cmd2, which="p2"); passes = 2
+            if rc == 0:
+                save("pass2-done", passes=str(passes))
+    elif kind == "full" and todo("pass2-done"):
+        if at == "pass2":
+            note[0] = resume_line("pass 2", st.get("p2_done"), st.get("p2_total"))
+        else:
+            if keep1:
+                print("prepare: pass 1 loaded all %d shaders from metallibs; pass 2 only adds the generated kernels to the same cache" % nlib)
+            else:
+                print("prepare: pass 1 done (%d metallibs); pass 2 re-prepares with them" % nlib)
+                fresh_dir(keep_libcache=True, keep_archive=collect)      # collect-only pass 1 built nothing from source: its archive is valid and stays
+            save("pass2", passes="2")
+        rc = one_pass("pass 2 of 2", cmd2, which="p2", force=at == "pass2"); passes = 2
         if rc == 0:
             nlib = build_libs()
             if mst and mst.get("written"):
@@ -1196,16 +1465,21 @@ def cmd_prepare(ctx, o, runner):
                 if mst.get("gfx_written"):
                     mst["gfx_active"], mst["gfx_failed"] = metalmod.gfx_override_counts(run_logs(rd))
                     print("prepare: Metal graphics: %d pairs compiled, %d failed to compile (KosmicKrisp's own pair is kept for those)" % (mst["gfx_active"], mst["gfx_failed"]))
-            # v1.4.5 livefix: pass 2 compiles from source whatever pass 1 could not collect (the generated Metal kernels / pairs, shaders
-            # new to this pass) and archives those pipelines with the SOURCE library; build_libs above then turns them into metallibs,
-            # and a pipeline archived from a source library never hits once its shader loads from a metallib (KK). Every later start
-            # compiled those pipelines again (v145 gate: pass 2 `libraries 9`, pending 6; warm start 1 compiled 33). The final archive
-            # pass rebuilds them from the metallibs so the archive holds what every start asks for. NPS5_PREPARE_FINAL_PASS=0: off.
-            if rc == 0 and final_pass_enabled(ctx.environ):
-                rc, nfinal = final_passes(rd, cmd2, one_pass, build_libs, "final archive pass")
-                passes += nfinal
-                if nfinal:
-                    nlib = build_libs()
+            save("pass2-done", passes=str(passes), p2libs=str(run_libraries(rd) or 0), mst=mst if smst_ok(mst) else None)
+    # v1.4.5 livefix: pass 2 compiles from source whatever pass 1 could not collect (the generated Metal kernels / pairs, shaders
+    # new to this pass) and archives those pipelines with the SOURCE library; build_libs above then turns them into metallibs,
+    # and a pipeline archived from a source library never hits once its shader loads from a metallib (KK). Every later start
+    # compiled those pipelines again (v145 gate: pass 2 `libraries 9`, pending 6; warm start 1 compiled 33). The final archive
+    # pass rebuilds them from the metallibs so the archive holds what every start asks for. NPS5_PREPARE_FINAL_PASS=0: off.
+    if rc == 0 and kind == "full" and todo("final-done"):
+        if final_pass_enabled(ctx.environ):
+            first = int(st.get("p2libs", "0") or 0) if at in ("pass2-done",) else None
+            rc, nfinal = final_passes(rd, cmd2, one_pass, build_libs, "final archive pass", first_libs=first)
+            passes += nfinal
+            if nfinal:
+                nlib = build_libs()
+        if rc == 0:
+            save("final-done", passes=str(passes))
     warm = 0
     if rc == 0 and (passes >= 2 or keep1) and not o.get("nowarm"):
         warm = warm_starts(ctx, app0, o, runner, build_libs)
@@ -1218,12 +1492,18 @@ def cmd_prepare(ctx, o, runner):
     except CacheError:
         pass
     pt = os.path.join(ctx.dir, "prepared.tsv")
+    rfields = [("resumed", st.get("resumes", "0"))] if resume_on and st.get("resumes", "0") != "0" else []
     with open(pt + ".tmp", "w") as f:
         f.write("# written by nps5 cache prepare; read by nps5 cache status (a key mismatch means stale)\n")
         for k, v in [("key", ctx.key), ("gpu", ctx.gpu), ("metal_id", ctx.metal), ("date", time.strftime("%Y-%m-%d", time.gmtime())),
-                     ("rc", rc), ("wall_s", int(time.time() - t0)), ("pipelines", info.get("pipelines", "?")), ("passes", passes), ("metallibs", nlib), ("warm", warm)] + metal_fields(mst) + list(ctx.identity().items()):
+                     ("rc", rc), ("wall_s", int(time.time() - t0)), ("pipelines", info.get("pipelines", "?")), ("passes", passes), ("metallibs", nlib), ("warm", warm)] + rfields + metal_fields(mst) + list(ctx.identity().items()):
             f.write("%s=%s\n" % (k, v))
     os.replace(pt + ".tmp", pt)            # whole or absent: status never reads a half-written record
+    if rc == 0:
+        save("done", passes=str(passes))
+    else:
+        print("prepare: stopped before the end; the next `nps5 cache prepare %s` continues from here (stage %s)%s" % (
+            ctx.tid, st.get("stage", "?"), "" if resume_on else " -- no: NPS5_PREPARE_RESUME=0, it starts clean"), flush=True)
     print("prepare: rc=%s, %s" % (rc, ctx.dir))
     if rc == 0 and mst and mst.get("mismatch"):
         # v1.1.1: the shipped lists are tied to the pinned Kyty (their `emitter` line); a mismatch is a component problem, not a
@@ -1335,15 +1615,20 @@ def keep_store_note(ctx, g):
             "or run `nps5 cache prepare %s`, then `nps5 cache metal %s` again" % (g["listed"], keep, metalmod.KK_VS_KEEP, keep, ctx.tid, ctx.tid))
 
 
-def metal_step(ctx, runner, rd=None, label="prepare: "):
+def metal_step(ctx, runner, rd=None, label="prepare: ", logs=None):
     """Generate <cache dir>/metal-shaders (compute kernels, then the verified vertex+fragment pairs) from the keys lists, this cache's
     programs.bin and KosmicKrisp's collected MSL (metal.py). Never fails a prepare: any problem means KosmicKrisp's own shaders, as in
-    v1.0. -> stats dict (written = kernels + pairs written) or None."""
+    v1.0. -> stats dict (written = kernels + pairs written) or None. logs (prepresume): the pass-1 log text to read the `seen` lines from
+    instead of rd's run log (a resumed pass 1 is spread over several runs)."""
     mlist, glist = metal_list(ctx), metal_gfx_list(ctx)
+    if logs is not None:
+        rd, run_logs_of = True, (lambda _rd: logs)
+    else:
+        run_logs_of = run_logs
     if not mlist and not glist:
         return None
     print("%sgenerating our Metal shaders from your dump (CPU only, no window)" % label, flush=True)
-    seen = metalmod.seen_keys(run_logs(rd)) if rd else None
+    seen = metalmod.seen_keys(run_logs_of(rd)) if rd else None
     prog = os.path.join(ctx.dir, "%s.programs.bin" % ctx.tid)
     odir = os.path.join(ctx.dir, metalmod.OUT_NAME)
     st = dict(listed=0, written=0, skipped=0, seen=None, reasons={}, gfx_listed=0, gfx_written=0)
@@ -1363,8 +1648,8 @@ def metal_step(ctx, runner, rd=None, label="prepare: "):
     try:
         if glist:
             g = metalmod.generate_gfx(glist, prog, os.path.join(ctx.dir, "kk-libcache", "msl"), odir, ctx.environ, jobs=compile_jobs(ctx.environ), label=label,
-                                      lens=metalmod.seen_vertex_lens(run_logs(rd)) if rd else None,
-                                      alias=metalmod.seen_canon_aliases(run_logs(rd)) if rd else None,
+                                      lens=metalmod.seen_vertex_lens(run_logs_of(rd)) if rd else None,
+                                      alias=metalmod.seen_canon_aliases(run_logs_of(rd)) if rd else None,
                                       keep_dir=ctx.root + "." + metalmod.KK_VS_KEEP)   # outlives the cache dir (a new prepare starts empty)
             st["gfx_listed"], st["gfx_written"] = g["listed"], g["written"]
             st["written"] += g["written"]
@@ -1383,7 +1668,7 @@ def metal_step(ctx, runner, rd=None, label="prepare: "):
         try:
             ks = {r["kk"] for r in metalmod.parse_list(open(mlist).read())[1]} if mlist else set()
             ps = {(r["kk_vs"], r["kk_fs"]) for r in metalmod.parse_gfx_list(open(glist).read())[1]} if glist else set()
-            line = metalmod.key_match_line(run_logs(rd), ks, ps)
+            line = metalmod.key_match_line(run_logs_of(rd), ks, ps)
             if line:
                 print("%sMetal shaders: %s" % (label, line), flush=True)
                 st["match"] = line

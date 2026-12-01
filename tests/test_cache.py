@@ -372,7 +372,8 @@ class T(unittest.TestCase):
         import inspect
         src = inspect.getsource(cache.cmd_prepare)
         self.assertIn("mlist = metal_list(ctx) or metal_gfx_list(ctx)", src)
-        self.assertIn("metal_step(ctx, runner, rd) if rc == 0 and mlist", src)    # a changed gfx list alone regenerates on a player's prepare
+        self.assertIn("mst = metal_step(ctx, runner, rd, logs=p1_logs) if mlist else None", src)    # a changed gfx list alone regenerates on a player's prepare
+        self.assertIn("if rc == 0 and todo(\"libs-done\"):", src)                                  # (after a pass 1 that ended rc 0)
 
     def test_osadopt_metal_autogen_replaces_a_half_written_dir_and_keeps_a_finished_one(self):
         cx = self.sctx(); os.makedirs(cx.dir); open(os.path.join(cx.dir, "PPSA00001.programs.bin"), "w").write("p")

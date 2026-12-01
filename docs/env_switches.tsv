@@ -2210,6 +2210,7 @@ NPS5_LEAN_CHECK	ps5recomp		pkg/runtime/core/nps5_lean.c
 NPS5_LEAN_HOOKS	ps5recomp		pkg/runtime/core/nps5_lean.c
 NPS5_LEVELFIX	nativeps5	`1` (default) | `0`: profile `levelfix` rows (level-file value fixes, e.g. the Apes on the Loose 6th-catch soft-lock) applied through an overlay folder by `nps5 run`; 0 turns them off	scripts/nps5lib/run.py
 NPS5_LEVELFIX_CACHE_DIR	ps5recomp	folder for the read-time level fix's patched copy (never the game folder, never the per-title save area); default `<folder of KYTY_PROGRAM_CACHE_PATH>/levelfix`, else `$PS4RECOMP_CACHE_DIR/levelfix`	pkg/runtime/kernel/vfs/nps5_levelfix.h
+NPS5_LIBCACHE_STORE_ONLY	nativeps5	1 = kk-libcache-build.sh builds the collected texts straight into NPS5_METALLIB_STORE and leaves <dir>/lib alone	scripts/kk-libcache-build.sh
 NPS5_LIBKERNEL_HLE_H	ps5recomp		pkg/thunkgen/thunkgen_test.go
 NPS5_LOG	ps5recomp		pkg/diag/diag_test.go
 NPS5_LOG_RATE	ps5recomp	first,every: thin repeated periodic log lines (default off)	pkg/runtime/modules/libSceAnyPS5/nps5_log.h
@@ -2281,10 +2282,14 @@ NPS5_PREBUILD_SECONDS	anyps5		core/libs/prx/libSceAgcDriver/Execution/src/Driver
 NPS5_PREPARE_COLLECT_ONLY	nativeps5	prepfast S2: 1 = cache prepare pass 1 only collects the MSL; pass 2 keeps its archive (needs the library builder, off for --single-pass)	scripts/nps5lib/cache.py
 NPS5_PREPARE_COMPACT	nativeps5	prepfast S5: 1 = the last cache prepare pass writes the archive as one segment (implies the sync flush)	scripts/nps5lib/cache.py
 NPS5_PREPARE_FAST	nativeps5	1 = every NPS5_PREPARE_* prepfast switch below on	scripts/nps5lib/cache.py
+NPS5_PREPARE_FEED_STORE	nativeps5	1 = during cache prepare pass 1, build the collected shader texts into the metallib store in the background (default off until a box A/B)	scripts/nps5lib/cache.py
+NPS5_PREPARE_FEED_STORE_JOBS	nativeps5	compiler jobs of the pass-1 store builds of NPS5_PREPARE_FEED_STORE (default 2)	scripts/nps5lib/cache.py
+NPS5_PREPARE_FEED_STORE_S	nativeps5	seconds between the pass-1 store builds of NPS5_PREPARE_FEED_STORE (default 60)	scripts/nps5lib/cache.py
 NPS5_PREPARE_FLUSH_SYNC	nativeps5	prepfast S1: 1 = a prepare pass ends when KosmicKrisp has written its archive, not after a fixed 13 s sleep	scripts/nps5lib/cache.py
 NPS5_PREPARE_INCREMENTAL	nativeps5	prepfast S4: 1 = the pipeline list is not part of the cache key; a changed list re-prepares the same dir and builds only what is new	scripts/nps5lib/cache.py
 NPS5_PREPARE_KEEP_PASS1	nativeps5	0 = cache prepare always runs a fresh second pass; default: pass 2 is skipped when pass 1 loaded every shader from stored metallibs and there is nothing new to generate	scripts/nps5lib/cache.py
 NPS5_PREPARE_PREFAULT	nativeps5	prepfast S5: 1 = runs on a prepared cache pre-fault the archive segments (KK_PIPELINE_ARCHIVE_PREFAULT)	scripts/nps5lib/cache.py
+NPS5_PREPARE_RESUME	nativeps5	0 = cache prepare always starts clean; default: an interrupted prepare (prepare.state, same list + codegen fingerprint) is continued on the kept dir	scripts/nps5lib/prepstate.py
 NPS5_PREPARE_STABLE_KEYS	nativeps5	prepfast S3: 1 = archive stamp, library key and cache key follow kosmickrisp/ARCHIVE_EPOCH, not the KosmicKrisp commit	scripts/nps5lib/cache.py
 NPS5_PROFILES	ps5recomp		pkg/pack/profile.go
 NPS5_PRX_ENTRY_ARGS	ps5recomp		pkg/runtime/modules/libkernel/ps4_sysmodule.c

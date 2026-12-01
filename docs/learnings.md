@@ -198,3 +198,21 @@ Secondary leads from these results (not yet tried or still open):
    per key when the row is validated (`keyguard.py precision-record`): an alias row whose program has another census than the row it copies
    fails until it is re-validated and accepted with a reason, and a mesh row with float arithmetic and no NoContraction always fails. Kyty
    pins the contract itself (precision_spirv_tests + tests/data/precision_census.golden, Kyty branch nps5-one-kyty-v144-precise).
+
+## prepresume: a stopped first prepare continues instead of starting over (2026-12-01, v1.4.6 candidate)
+
+1. Box 3 (rebind2, 3,489 pipelines): a full prepare is ~27.5 min (pass 1 548 s, 2,664 Metal libraries ~560 s, pass 2 474 s, final 18 s).
+   Stopped at 300 s (pass 1 56 %), the next prepare wiped the dir (`fresh_dir`) and recompiled everything. Kyty already resumes its own
+   stores (cacheUpgrade.h `preparing` stamp -> Resume, programs.bin flushed on SIGTERM / close, 6527992b3); the wipe was nps5's alone.
+2. `nps5 cache prepare` now writes `prepare.state` at each boundary (pass1, pass1-done, libs-done, pass2, pass2-done, final-done, done),
+   valid only for the same list sha + codegen fingerprint (stack identity, prepare words, mode flags) and a sha256 check line; anything
+   else starts clean. A resumed pass keeps the dir (no reseed in pass 1: its archive entries are keyed on the libraries the first attempt
+   had), adds KYTY_PIPELINE_JOURNAL_FORCE=1 (what the archive flush lost is rebuilt, the rest are hits) and the card note.
+3. KosmicKrisp writes `<key>.metal` atomically and THEN `<key>.opts` non-atomically: a kill between them left a text the builder would
+   have compiled with guessed options into a content-keyed (permanent) store. The prepare drops such texts before a resume and the
+   builder skips them.
+4. The Metal step reads `seen` lines from the run log; a resumed pass 1 is several runs, so the `[kk-mslinject]` lines of every attempt
+   are kept in `prepare-pass1.kklog`. `keep1` (skip pass 2) never applies after a resumed pass 1.
+5. Proof is synthetic (tests/test_prepresume.py): a simulated Kyty/KK is killed before every unit of work of a whole prepare, and the
+   resumed prepare does exactly the uninterrupted prepare's work. Wall-time saving on a real title: not measured yet (box 3 recipe in the
+   handoff). NPS5_PREPARE_FEED_STORE=1 (pass-1 background store build) is off until that A/B.
