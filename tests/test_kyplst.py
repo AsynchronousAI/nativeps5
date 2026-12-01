@@ -142,9 +142,9 @@ class Files(unittest.TestCase):
         with self.assertRaises(K.FormatError):
             K.read_sections(bytes(data))
 
-    # A repaired list lands only with its no-game-code proof (scripts/verify-pipeline-list.sh needs the game dump). Until then the title is
-    # pending here; the test fails once the shipped list is clean, so the entry is removed in the commit that lands it.
-    PENDING = {"PPSA07631": "repaired list (kyplst.py fix) waits for the SAROS dump to rerun the no-game-code proof"}
+    # A title listed here is known dirty; the test fails once its list is clean, so the entry is removed in the commit that lands the fix.
+    # Empty since v1.4.6 (SAROS repaired; its .verified carries the proof over, tests/test_shipped_lists.py checks the proved counts).
+    PENDING = {}
 
     def test_shipped_lists_derive_their_recorded_compute_keys(self):
         # regression (v1.4.5): ASTRO's list had 70 compute entries (SAROS 524) whose padding made the loader derive a key no dispatch uses

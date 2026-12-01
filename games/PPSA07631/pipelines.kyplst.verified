@@ -1,7 +1,11 @@
 # Record of the no-game-code proof for pipelines.kyplst, written by scripts/verify-pipeline-list.sh.
 # The proof reads the listed shaders' code from the verifier's own copy of the game and finds no 64-byte window
 # of it in the file or in any decompressed section. scripts/check.sh accepts the list only with this record.
-sha256=0520afbf2337bcb2ce3a4e26fa5cab9d11a9d325b37ba6bc8b0dace1308e7369
+sha256=7910ae0aa0673163af1d034beb6b450e1c7e9a6794d8a2755edd7eb0ddfddccf
+# Repaired 2026-12-01 by kyplst.py fix (nativeps5 ecda93d) from the list the proof below ran on; the repair only sets compute
+# padding bytes to the recorded key bits (no other byte, entry, key, hash or section changed), so the proof carries over.
+proof_sha256=0520afbf2337bcb2ce3a4e26fa5cab9d11a9d325b37ba6bc8b0dace1308e7369
+repair=kyplst fix: 543 compute padding bytes (indirect byte 74) set to the recorded key bit; entries 1392, keys and hashes unchanged
 result=verify: no shader code in the list
 runtime=0 runtime shaders not covered by a --shaders journal (of 1352)
 title=PPSA07631 01.005.002

@@ -2,16 +2,18 @@
 """Every shipped games/*/pipelines.kyplst must be free of dirty compute input-info bytes (kyplst.py check), the 2026-11-30 ASTRO
 regression (junk indirect/async bytes -> the prepare built keys the game never dispatches -> live compiles).
 
-KNOWN_DIRTY is the explicit, temporary exemption: SAROS (PPSA07631) is being fixed on another line. The test for it FAILS once the list
-is clean, so the exemption cannot outlive its reason: remove the id from KNOWN_DIRTY when that happens (TODO(saros-kyplst-fix))."""
-import glob, os, sys, unittest
+KNOWN_DIRTY is the explicit exemption list (empty since the SAROS list was repaired, v1.4.6). An id listed there FAILS once its list is
+clean, so an exemption cannot outlive its reason.
+A list repaired after its no-game-code proof keeps the proof's counts: its .verified names the proved bytes (proof_sha256) and the
+shaders count of the counts= line must still equal the list's entries."""
+import glob, os, re, sys, unittest
 sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.join(HERE, "..")
 sys.path.insert(0, os.path.join(ROOT, "scripts", "nps5lib"))
 import kyplst as K  # noqa: E402
 
-KNOWN_DIRTY = {"PPSA07631"}          # TODO(saros-kyplst-fix): drop once games/PPSA07631/pipelines.kyplst passes `kyplst.py check`
+KNOWN_DIRTY = set()
 
 HAVE_ZSTD = True
 try:
@@ -34,6 +36,59 @@ class Shipped(unittest.TestCase):
             self.assertEqual(st["repaired"], 0, "%s: %d compute entries with dirty padding; run: python3 -I scripts/nps5lib/kyplst.py fix LIST OUT" % (gid, st["repaired"]))
             self.assertEqual(st["unknown_layout"], 0, "%s: compute input info of an unknown layout" % gid)
 
+    def test_repaired_lists_keep_their_proved_counts(self):
+        for path in sorted(glob.glob(os.path.join(ROOT, "games", "*", "pipelines.kyplst"))):
+            if os.path.isfile(path + ".verified"):
+                with open(path, "rb") as f, open(path + ".verified") as r:
+                    self.assertEqual(proved_count_problems(f.read(), r.read()), [], path)
+
+
+def proved_count_problems(data, record):
+    """A list repaired after its proof (record has proof_sha256) must keep the proof's entry and compute counts. -> problems."""
+    rec = dict(l.split("=", 1) for l in record.splitlines() if "=" in l and not l.startswith("#"))
+    if "proof_sha256" not in rec:
+        return []
+    bad = []
+    if not re.match(r"^[0-9a-f]{64}$", rec["proof_sha256"]) or rec["proof_sha256"] == rec.get("sha256"):
+        bad.append("proof_sha256 must name the proved bytes, which differ from these")
+    if "repair" not in rec:
+        bad.append("a repaired list says what the repair changed")
+    m = re.match(r"shaders (\d+) \(vertex \d+, pixel \d+, compute (\d+)\)", rec.get("counts", ""))
+    if not m:
+        return bad + ["no counts line"]
+    _v, secs = K.read_sections(data)
+    entries = K.compute_infos(next(s for s in secs if s["id"] == K.SECTION_SHADERS)["raw"])
+    if len(entries) != int(m.group(1)):
+        bad.append("entry count %d differs from the proved %s" % (len(entries), m.group(1)))
+    if sum(1 for e in entries if e[1] == K.COMPUTE_STAGE) != int(m.group(2)):
+        bad.append("compute count differs from the proved list")
+    return bad
+
+
+@unittest.skipUnless(HAVE_ZSTD, "needs Python 3.14 or the zstd tool")
+class ProvedCounts(unittest.TestCase):
+    """Synthetic lists (tests/test_kyplst.py builders)."""
+    def setUp(self):
+        sys.path.insert(0, HERE)
+        import test_kyplst as T
+        self.T = T
+        dirty = T.compute_info(0xc9, 0x01)
+        self.data = T.list_file([(K.SECTION_SHADERS, T.shaders_section([T.shader(4, T.words(0), dirty, h=1), T.shader(1, T.words(0), b"", h=2)]))])
+        self.rec = "sha256=%s\nproof_sha256=%s\nrepair=kyplst fix\ncounts=shaders %%d (vertex 1, pixel 0, compute %%d)\n" % ("a" * 64, "b" * 64)
+
+    def test_kept_counts_pass(self):
+        self.assertEqual(proved_count_problems(self.data, self.rec % (2, 1)), [])
+
+    def test_lost_entry_fails(self):
+        self.assertTrue(proved_count_problems(self.data, self.rec % (3, 1)))
+        self.assertTrue(proved_count_problems(self.data, self.rec % (2, 2)))
+
+    def test_unrepaired_record_is_not_judged(self):
+        self.assertEqual(proved_count_problems(self.data, "sha256=%s\n" % ("a" * 64)), [])
+
+    def test_proof_hash_must_differ_and_repair_is_named(self):
+        self.assertTrue(proved_count_problems(self.data, ("sha256=%s\nproof_sha256=%s\nrepair=x\ncounts=shaders 2 (vertex 1, pixel 0, compute 1)\n" % ("a" * 64, "a" * 64))))
+        self.assertTrue(proved_count_problems(self.data, self.rec.replace("repair=kyplst fix\n", "") % (2, 1)))
 
 if __name__ == "__main__":
     unittest.main()
