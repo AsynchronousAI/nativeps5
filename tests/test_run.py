@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Fixture tests for scripts/nps5lib/run.py: env layering, refusals, arm parsing, queue, run.json schema. No title is run."""
-import importlib.util, os, re, sys, tempfile, unittest, json
+import importlib.util, io, os, re, shutil, sys, tempfile, unittest, json
+from contextlib import redirect_stderr
 sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
 spec = importlib.util.spec_from_file_location("nps5run", os.path.join(HERE, "..", "scripts", "nps5lib", "run.py"))
@@ -726,6 +727,52 @@ class MissingHostLibs(unittest.TestCase):
             self.assertEqual(run.execute(plan, opts, plan.environ), 2)
         finally:
             run.preflight = saved
+
+
+class KkIcd(unittest.TestCase):
+    """v1.4.6 launcher gap: a KK dir with only the dylib (no share/vulkan/icd.d json) must be refused before launch, with a clear reason."""
+
+    def setUp(self):
+        self.d = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, self.d)
+        self.icd = os.path.join(self.d, "install-arm64", "share", "vulkan", "icd.d", "kosmickrisp_mesa_icd.aarch64.json")
+        self.lib = os.path.join(self.d, "install-arm64", "lib", "libvulkan_kosmickrisp.dylib")
+        os.makedirs(os.path.dirname(self.lib)); open(self.lib, "w").write("x")
+
+    def manifest(self, lib):
+        os.makedirs(os.path.dirname(self.icd), exist_ok=True)
+        open(self.icd, "w").write(json.dumps({"ICD": {"api_version": "1.4.368", "library_path": lib}, "file_format_version": "1.0.1"}))
+
+    def test_full_install_passes(self):
+        self.manifest(self.lib)
+        self.assertIsNone(run.kk_icd_problem(self.icd))
+        self.manifest("../../../lib/libvulkan_kosmickrisp.dylib")            # relative to the json
+        self.assertIsNone(run.kk_icd_problem(self.icd))
+        self.manifest("libvulkan_kosmickrisp.dylib")                         # a bare name: the loader searches, not ours to judge
+        self.assertIsNone(run.kk_icd_problem(self.icd))
+
+    def test_dylib_only_dir_missing_json_or_library_is_refused(self):
+        self.assertIn("does not exist", run.kk_icd_problem(self.icd))       # kb.sh copied only the dylib
+        self.manifest(os.path.join(self.d, "gone.dylib"))
+        self.assertIn("driver library that does not exist", run.kk_icd_problem(self.icd))
+        open(self.icd, "w").write("not json")
+        self.assertIn("not a Vulkan ICD json", run.kk_icd_problem(self.icd))
+        self.assertIn("does not exist", run.kk_icd_problem(""))
+
+    def test_execute_refuses_before_launch(self):
+        T.setUp(self); self.app0 = os.path.join(self.d, "app0"); os.makedirs(self.app0)
+        host = os.path.join(self.d, "host"); os.makedirs(host); open(os.path.join(host, "libnps5_gpu.dylib"), "w").write("x")   # a flat host dir
+        T.titles(self, "APP0=%s\nLIBS=%s\nKK=%s\n" % (self.app0, host, os.path.join(self.d, "nokk")))
+        tid, opts = run.parse_args(["PPSA00001"])
+        plan = run.compose(tid, opts, dict(self.env))
+        saved = run.preflight; run.preflight = lambda plan: ([], [])
+        err = io.StringIO()
+        try:
+            with redirect_stderr(err):
+                self.assertEqual(run.execute(plan, opts, plan.environ), 2)
+        finally:
+            run.preflight = saved
+        self.assertIn("KosmicKrisp ICD manifest", err.getvalue())
+        self.assertIn("Vulkan Portability lacks VK_KHR_surface", err.getvalue())
 
 
 class Exec(unittest.TestCase):

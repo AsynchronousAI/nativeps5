@@ -1321,6 +1321,24 @@ def run_interruptible(fn):
             signal.signal(signal.SIGTERM, old)
 
 
+def kk_icd_problem(icd):
+    """-> None when `icd` (VK_DRIVER_FILES) is a KosmicKrisp ICD manifest whose driver library exists, else the reason. A KK folder
+    with only the dylib copied in (no share/vulkan/icd.d json) makes the Vulkan loader fall back to MoltenVK / no driver, and the
+    title dies at start with "Vulkan Portability lacks VK_KHR_surface"; that must be a clear refusal instead (v1.4.6 launcher gap)."""
+    if not icd or not os.path.isfile(icd):
+        return "the KosmicKrisp ICD manifest %r does not exist" % icd
+    try:
+        with open(icd) as f:
+            lib = json.load(f)["ICD"]["library_path"]
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        return "the KosmicKrisp ICD manifest %r is not a Vulkan ICD json (%s)" % (icd, e.__class__.__name__)
+    if os.path.isabs(lib) or os.sep in lib:
+        path = lib if os.path.isabs(lib) else os.path.normpath(os.path.join(os.path.dirname(icd), lib))
+        if not os.path.isfile(path):
+            return "the KosmicKrisp ICD manifest %r names a driver library that does not exist (%s)" % (icd, path)
+    return None
+
+
 def execute(plan, opts, environ, queue_factory=Queue, popen=subprocess.Popen, hasher=sha16, footprint=Footprint):
     """The real run. Returns the exit code. Ticket -> lock -> binary -> run -> manifest verify -> run.json."""
     warn, busy = preflight(plan)
@@ -1339,6 +1357,11 @@ def execute(plan, opts, environ, queue_factory=Queue, popen=subprocess.Popen, ha
         print("nps5 run: DYLD_LIBRARY_PATH %r does not exist: LIBS in %s must be an AnyPS5 build tree (core/libs/libs/unpatched/) or a flat "
               "directory holding libnps5_gpu.dylib; without it the binary would load the host libraries of its LC_RPATH (an older build)"
               % (dyld, plan.titles_path), file=sys.stderr); return 2
+    why = kk_icd_problem(plan.env.get("VK_DRIVER_FILES", ""))
+    if why and not plan.environ.get("NPS5_ALLOW_MISSING_HOST_LIBS"):
+        print("nps5 run: %s. KK (titles/%s.env) or NPS5_KK_WORK must be a full KosmicKrisp install (scripts/build.sh kosmickrisp: "
+              "install-arm64/lib + install-arm64/share/vulkan/icd.d/kosmickrisp_mesa_icd.aarch64.json); a folder with only the dylib "
+              "copied in fails at start with \"Vulkan Portability lacks VK_KHR_surface\"" % (why, plan.tid), file=sys.stderr); return 2
     if not os.path.isdir(plan.titles.get("APP0", "")):
         print("nps5 run: APP0 %r is not a folder (set it in %s)" % (plan.titles.get("APP0"), plan.titles_path), file=sys.stderr); return 2
     tmo = shutil.which("gtimeout") or shutil.which("timeout")
