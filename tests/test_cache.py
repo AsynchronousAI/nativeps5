@@ -370,7 +370,7 @@ class T(unittest.TestCase):
 
     def test_metalstale_prepare_runs_the_metal_step_when_either_list_exists(self):
         import inspect
-        src = inspect.getsource(cache.cmd_prepare)
+        src = inspect.getsource(cache._cmd_prepare)
         self.assertIn("mlist = metal_list(ctx) or metal_gfx_list(ctx)", src)
         self.assertIn("mst = metal_step(ctx, runner, rd, logs=p1_logs) if mlist else None", src)    # a changed gfx list alone regenerates on a player's prepare
         self.assertIn("if rc == 0 and todo(\"libs-done\"):", src)                                  # (after a pass 1 that ended rc 0)
@@ -635,6 +635,21 @@ class T(unittest.TestCase):
         for w in ("KYTY_UE5_DECODER=0x926510", "KYTY_UE5_DECODER_FP=1f82e44a65371db3", "KYTY_UE5_DECODER_ABI=oodlelz14", "KYTY_PIPELINE_LIST_CODE_STORE=" + c.dir + "/PPSA00001.codestore", "KYTY_PIPELINE_LIST_PREPARE=1"):
             self.assertIn(w, cmd)
         self.assertIn("KYTY_PIPELINE_LIST_EXE", cmd)
+
+    def test_prepare_console_text_lands_in_the_run_dir(self):
+        # v1.4.6 gate input: shadergate prepare <run dir> needs the "Metal shaders: ... match on this Mac" line, which only the console had
+        c = self.ctx(); os.makedirs(c.dir)
+        rd = os.path.join(self.env["NPS5_SCRATCH"], "runs", "PPSA00001", "cache-prepare")
+
+        def runner(cmd, env=None, capture=False):
+            if capture: return 0, "  shaders 1\n  permutations 2, pipelines 3\n"
+            os.makedirs(rd, exist_ok=True); return 0
+        rc, out, err = self.run_main(["prepare", "PPSA00001"], runner)
+        self.assertEqual(rc, 0, err)
+        self.assertTrue(out.strip())
+        self.assertEqual(open(os.path.join(rd, cache.PREPARE_LOG)).read(), out)
+        rc, out, _ = self.run_main(["prepare", "PPSA00001", "--dry-run"], runner)      # a dry run writes nothing new
+        self.assertNotEqual(open(os.path.join(rd, cache.PREPARE_LOG)).read(), out)
 
     def test_interrupted_prepare_keeps_the_players_files_and_the_next_one_restores_them(self):
         # ue5fix2 n-n1: the player's journals / code store only ever move to a marked keep dir; an interruption between the move and the

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Tests of scripts/nps5lib/shadergate.py (prepare gate + zero-live-compile game gate), padcheck.py and the shipped allowlists.
 Log lines are the real formats of the 2026-11-30 ASTRO/GTA runs with synthetic numbers."""
-import glob, os, sys, tempfile, unittest
+import glob, io, os, sys, tempfile, unittest
+from contextlib import redirect_stdout
 sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.join(HERE, "..")
@@ -249,6 +250,27 @@ class CustomShaders(unittest.TestCase):
                 open(p, "w").write(row)
                 with self.assertRaises(ValueError):
                     G.read_custom(p)
+
+
+class RunDirInput(unittest.TestCase):
+    def test_run_dir_stands_for_run_out_err_and_prepare_out(self):
+        with tempfile.TemporaryDirectory() as d:
+            rd = os.path.join(d, "cache-prepare"); os.makedirs(rd)
+            open(os.path.join(rd, "run.out"), "w").write(prep())
+            self.assertEqual(G.expand_run_dirs([rd]), [os.path.join(rd, "run.out")])
+            row = os.path.join(d, "PPSA00001.tsv")
+            open(row, "w").write("g16@os27\thoover_beach\t68\t188\t0\t0\te\tr\n")
+            G.CUSTOM_DIR, keep = d, G.CUSTOM_DIR
+            try:
+                args = ["prepare", rd, "--title", "PPSA00001", "--route", "hoover_beach", "--gpu", "g16@os27", "--allow", os.path.join(d, "none.tsv")]
+                with redirect_stdout(io.StringIO()):
+                    self.assertEqual(G.main(args), 1)               # the Metal shaders line is only in the console text: FAIL
+                open(os.path.join(rd, "prepare.out"), "w").write(GEN + MATCH % (68, 188) + COMPILED % 0)
+                self.assertEqual(G.expand_run_dirs([rd]), [os.path.join(rd, f) for f in ("run.out", "prepare.out")])
+                with redirect_stdout(io.StringIO()):
+                    self.assertEqual(G.main(args), 0)               # prepare.out next to run.out: the run dir alone is enough
+            finally:
+                G.CUSTOM_DIR = keep
 
 
 class Allowlists(unittest.TestCase):

@@ -4,7 +4,7 @@
   shadergate.py prepare RUN_LOG... [--title ID] [--allow FILE] [--gpu CLASS] [--route R]   judge a cache PREPARE run
   shadergate.py game    RUN_LOG... [--title ID] [--allow FILE] [--gpu CLASS] [--route R]   judge the NEXT run of that title (zero live compiles)
 (--gpu / --route default to env NPS5_GATE_GPU / NPS5_GATE_ROUTE; the GPU class is also read from the prepare log's "GPU class g16@os27".)
-RUN_LOG may be several files (run.out run.err): they are read in the order given. Exit 0 pass, 1 fail, 2 usage / bad allowlist.
+RUN_LOG may be several files (run.out run.err) or a run dir (its run.out, run.err and prepare.out): they are read in the order given. Exit 0 pass, 1 fail, 2 usage / bad allowlist.
 
 prepare FAILS unless
   * every "Shader precompile: done, X/Y" line has 0 failed and 0 skipped (X == Y; compiled + reloaded + present == Y),
@@ -296,6 +296,20 @@ def judge_game(text, allow=None, custom=None, gpu=None, route=None):
     return not bad, ["PASS" if not bad else "FAIL"] + ["  " + i for i in info] + ["  WARN: " + w for w in cw] + ["  FAIL: " + b for b in bad]
 
 
+RUN_DIR_LOGS = ("run.out", "run.err", "prepare.out")    # prepare.out: `nps5 cache prepare`'s console text (the Metal shader counts)
+
+
+def expand_run_dirs(paths):
+    """A run dir stands for its run.out, run.err and (a prepare's) prepare.out, in that order; files are kept as given."""
+    out = []
+    for p in paths:
+        if os.path.isdir(p):
+            out += [os.path.join(p, f) for f in RUN_DIR_LOGS if os.path.isfile(os.path.join(p, f))]
+        else:
+            out.append(p)
+    return out
+
+
 def main(argv):
     if len(argv) < 2 or argv[0] not in ("prepare", "game"):
         print(__doc__); return 2
@@ -316,6 +330,7 @@ def main(argv):
         print("usage: shadergate.py prepare|game RUN_LOG... [--title ID] [--allow FILE]"); return 2
     if allow_path is None and title:
         allow_path = os.path.join(ALLOW_DIR, title + ".tsv")
+    files = expand_run_dirs(files)
     try:
         allow = read_allow(allow_path)
         custom = read_custom(os.path.join(CUSTOM_DIR, title + ".tsv")) if title else []

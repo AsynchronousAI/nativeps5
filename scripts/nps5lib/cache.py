@@ -1174,7 +1174,48 @@ def override_pass_words(ctx):
     return mw + metalmod.mesh_words(odir)
 
 
+PREPARE_LOG = "prepare.out"
+
+
+class _Tee:
+    """sys.stdout stand-in that also keeps what was written (the prepare's console text)."""
+
+    def __init__(self, out):
+        self.out, self.parts = out, []
+
+    def write(self, s):
+        self.parts.append(s)
+        return self.out.write(s)
+
+    def flush(self):
+        self.out.flush()
+
+    def __getattr__(self, name):
+        return getattr(self.out, name)
+
+
 def cmd_prepare(ctx, o, runner):
+    """`nps5 cache prepare`. The console text (the Metal shader counts, pass lines, resume notes) is also written to
+    <scratch>/runs/<id>/cache-prepare/prepare.out, next to the last pass's run.out / run.err: the release gate
+    (shadergate prepare <run dir>) reads the "Metal shaders: ... match on this Mac" line from there, so a run dir alone is enough."""
+    if o.get("dry"):
+        return _cmd_prepare(ctx, o, runner)
+    tee, old = _Tee(sys.stdout), sys.stdout
+    sys.stdout = tee
+    try:
+        return _cmd_prepare(ctx, o, runner)
+    finally:
+        sys.stdout = old
+        rd = os.path.join(ctx.scratch, "runs", ctx.tid, "cache-prepare")
+        try:
+            if os.path.isdir(rd):
+                with open(os.path.join(rd, PREPARE_LOG), "w") as f:
+                    f.write("".join(tee.parts))
+        except OSError as e:
+            print("prepare: warning: %s not written (%s)" % (PREPARE_LOG, e), flush=True)
+
+
+def _cmd_prepare(ctx, o, runner):
     app0 = app0_of(ctx, o["dry"])
     if not os.path.isfile(ctx.list_path):
         raise CacheError("no %s" % ctx.list_path, 2)
