@@ -240,22 +240,141 @@ class Wiring(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(self.scratch, "scenery")))
 
 
+FAKE_HELPER = r'''
+import os, sys
+root = sys.argv[2]                     # the fake "package" is a folder: <root>/<pkg path>
+ids, inp, out = [], sys.stdin.buffer, sys.stdout.buffer
+for raw in inp:
+    w = raw.decode().rstrip("\n").split(" ")
+    if w[0] == "hello": out.write(b"ok proto=1 max_read=7\n")
+    elif w[0] == "open":
+        p = os.path.join(root, " ".join(w[1:]))
+        if os.path.isfile(p): ids.append(p); out.write(("ok %d %d\n" % (len(ids) - 1, os.path.getsize(p))).encode())
+        else: out.write(b"err nofile\n")
+    elif w[0] == "read":
+        d = open(ids[int(w[1])], "rb").read()[int(w[2]):int(w[2]) + int(w[3])]
+        out.write(b"ok %d\n" % len(d) + d)
+    else: out.write(b"err bad\n")
+    out.flush()
+'''
+
+
+def stub(app0, rel, pkg_path, size):
+    d = os.path.join(app0, rel + ".nps5seg"); os.makedirs(d, exist_ok=True)
+    wr(os.path.join(d, "manifest.json"), '{"format": "nps5pkgref/1", "total_size": %d, "pkg_path": "%s"}\n' % (size, pkg_path))
+
+
+class PackageBacked(unittest.TestCase):
+    """The game folder is a stub tree (ps5recomp tools/pkgref_stubs.py) and the bytes come from the helper (here: a fake one)."""
+    def setUp(self):
+        self.d = tempfile.mkdtemp(); self.app0 = os.path.join(self.d, "app0"); self.scratch = os.path.join(self.d, "s")
+        self.pkg = os.path.join(self.d, "pkg"); self.rel = S.LEVEL_REL % "lv"
+        self.data = level(T.sample() + [gate(9)]); self.src = S.sha256_bytes(self.data)
+        os.makedirs(os.path.dirname(os.path.join(self.pkg, self.rel))); open(os.path.join(self.pkg, self.rel), "wb").write(self.data)
+        stub(self.app0, self.rel, self.rel, len(self.data))
+        self.helper = os.path.join(self.d, "fakefsd"); wr(self.helper, "#!%s\n%s" % (sys.executable, FAKE_HELPER)); os.chmod(self.helper, 0o755)
+        self.cfg = S.pkg_settings({"NPS5_PKG": self.pkg, "NPS5_PKGFSD": self.helper})
+
+    def test_settings_need_both_words(self):
+        self.assertIsNone(S.pkg_settings({"NPS5_PKG": self.pkg})); self.assertIsNone(S.pkg_settings({"NPS5_PKGFSD": self.helper}))
+        self.assertIsNone(S.pkg_settings({})); self.assertEqual(S.pkg_settings({"NPS5_PKG": "p", "NPS5_PKGFSD": "h", "NPS5_PKG_CACHE_DIR": "c"})["cache_dir"], "c")
+
+    def test_fix_from_a_package_backed_file_equals_the_plain_file_case(self):
+        base, lines = S.generate(self.app0, self.scratch, "PPSA00001", "full", [], [fix(self.src)], self.cfg)
+        out = open(os.path.join(base, self.rel), "rb").read()
+        self.assertEqual(out, S.apply_fix(self.data, fix(self.src))); self.assertIn("generated (fixed EnterDelay", lines[0])
+        self.assertFalse(os.path.exists(os.path.join(self.app0, self.rel)))                     # the stub tree is never written
+        self.assertIn("reused", S.generate(self.app0, self.scratch, "PPSA00001", "full", [], [fix(self.src)], self.cfg)[1][0])
+
+    def test_without_the_package_words_the_stub_is_not_readable(self):
+        with self.assertRaises(S.Skip) as e: S.generate(self.app0, self.scratch, "PPSA00001", "full", [], [fix(self.src)])
+        self.assertIn("not readable", str(e.exception))
+
+    def test_other_version_in_the_package_is_refused(self):
+        with self.assertRaises(S.Skip) as e: S.generate(self.app0, self.scratch, "PPSA00001", "full", [], [fix("0" * 64)], self.cfg)
+        self.assertIn("not the file this setting was made for", str(e.exception))
+
+    def test_stub_size_differs_from_package_is_refused(self):
+        stub(self.app0, self.rel, self.rel, len(self.data) + 1)
+        with self.assertRaises(S.Skip) as e: S.generate(self.app0, self.scratch, "PPSA00001", "full", [], [fix(self.src)], self.cfg)
+        self.assertIn("not readable", str(e.exception))
+
+    def test_missing_helper_is_a_warning_not_a_crash(self):
+        cfg = dict(self.cfg, helper=os.path.join(self.d, "nope"))
+        with self.assertRaises(S.Skip): S.generate(self.app0, self.scratch, "PPSA00001", "full", [], [fix(self.src)], cfg)
+
+    def test_silent_helper_is_killed_not_a_hang(self):
+        mute = os.path.join(self.d, "mutefsd"); wr(mute, "#!%s\nimport time\ntime.sleep(60)\n" % sys.executable); os.chmod(mute, 0o755)
+        old, S.PKG_TIMEOUT_S = S.PKG_TIMEOUT_S, 1
+        try:
+            with self.assertRaises(S.Skip): S.generate(self.app0, self.scratch, "PPSA00001", "full", [], [fix(self.src)], dict(self.cfg, helper=mute))
+        finally:
+            S.PKG_TIMEOUT_S = old
+
+    def test_real_file_wins_over_the_stub(self):
+        other = level([gate(9)]); open(os.path.join(self.app0, self.rel), "wb").write(other)
+        base, _ = S.generate(self.app0, self.scratch, "PPSA00001", "full", [], [fix(S.sha256_bytes(other))], self.cfg)
+        self.assertEqual(open(os.path.join(base, self.rel), "rb").read(), S.apply_fix(other, fix()))
+
+    def test_sub_level_stub_is_found_by_its_file_key(self):
+        sub = T.SUB; data = level(T.sample()); rel = S.LEVELS_REL % "lv" + "/" + sub
+        open(os.path.join(self.pkg, rel), "wb").write(data); stub(self.app0, rel, rel, len(data))
+        self.assertEqual(S.resolve_file(self.app0, "lv", S.file_key(sub), True), sub)
+        with self.assertRaises(S.Skip): S.resolve_file(self.app0, "lv", S.file_key(sub))       # without the package words: as before
+        row = dict(T.crow("flowers", [T.DROPS[0]]), src=S.sha256_bytes(data), file=S.file_key(sub), strip=False)
+        base, lines = S.generate(self.app0, self.scratch, "PPSA00001", "flowers", [row], [], self.cfg)
+        self.assertLess(open(os.path.join(base, rel), "rb").read().count(b"<LevelObject>"), data.count(b"<LevelObject>"))
+
+    def test_launch_with_the_titles_package_words(self):
+        w = Wiring(); w.setUp(); os.remove(os.path.join(w.app0, w.rel))
+        os.makedirs(os.path.dirname(os.path.join(self.pkg, w.rel)), exist_ok=True); open(os.path.join(self.pkg, w.rel), "wb").write(w.data)
+        stub(w.app0, w.rel, w.rel, len(w.data))
+        w.titles("PPSA00001", 'ENV="NPS5_PKG=%s NPS5_PKGFSD=%s"\n' % (self.pkg, self.helper))
+        pl = w.plan([]); self.assertIn(b">8.0<", w.out(pl))
+        self.assertTrue(any("generated (fixed EnterDelay" in x for x in pl.warnings))
+        w.titles("PPSA00001"); pl = w.plan([])                                                   # stub tree without the words: one warning
+        self.assertNotIn("NPS5_OVERLAY_DIR", pl.env); self.assertEqual(sum("not applied" in x for x in pl.warnings), 1)
+
+
+ASTRO = ("PPSA21564", "PPSA21567")     # 01.007 and EU 01.019: the same fix, each for its own level file
+SRC = {"PPSA21564": "717419584dc68f6231c860c93deb152cdce3f00185c3b06b7b294998061c7b3c",
+       "PPSA21567": "b9e4fc7ba22ff4deb5afdf2d20bb65d6bb1a9439a9969ebf31f0bbc266190ce7"}
+
+
 class Profile(unittest.TestCase):
-    def rows(self, t):
+    def rows(self, t, kind="levelfix"):
         f = os.path.join(REPO, "games", t, "game.tsv")
-        return [l.rstrip("\n").split("\t")[1:] for l in open(f) if l.startswith("levelfix\t")] if os.path.isfile(f) else []
+        return [l.rstrip("\n").split("\t")[1:] for l in open(f) if l.startswith(kind + "\t")] if os.path.isfile(f) else []
 
     def test_only_astro_has_rows_and_they_parse(self):
         for t in sorted(os.listdir(os.path.join(REPO, "games"))):
-            if t != "PPSA21564": self.assertEqual(self.rows(t), [], t)
-        fx = S.fixes_for(self.rows("PPSA21564")); self.assertEqual(len(fx), 1)
-        self.assertEqual((fx[0]["level"], fx[0]["attr"], fx[0]["old"], fx[0]["new"]), ("hero_ape_escape", "EnterDelay", "0.6", "8.0"))
-        sc = [S.parse_row(r) for r in [l.rstrip("\n").split("\t")[1:] for l in open(os.path.join(REPO, "games", "PPSA21564", "game.tsv")) if l.startswith("scenery\t")]]
-        self.assertTrue(all(r["src"] == fx[0]["src"] for r in sc if r["level"] == fx[0]["level"]))     # one level file version for both kinds of row (Apes; Sky Garden has its own files)
+            if t not in ASTRO: self.assertEqual(self.rows(t), [], t)
+        for t in ASTRO:
+            fx = S.fixes_for(self.rows(t)); self.assertEqual(len(fx), 1, t)
+            self.assertEqual((fx[0]["level"], fx[0]["cls"], fx[0]["obj"], fx[0]["attr"], fx[0]["old"], fx[0]["new"]),
+                             ("hero_ape_escape", "delay_trigger", (59, "a1da091914d9c49b"), "EnterDelay", "0.6", "8.0"), t)
+            self.assertEqual(fx[0]["src"], SRC[t], t)                                       # each version's own level file
+
+    def test_every_version_carries_the_fix(self):
+        # a new game version of the title must not lose the fix silently: same rows except src=, and src= is that version's own file
+        a, b = (S.fixes_for(self.rows(t)) for t in ASTRO)
+        strip = lambda fs: sorted((f["level"], f["cls"], f["obj"], f["attr"], f["old"], f["new"]) for f in fs)
+        self.assertEqual(strip(a), strip(b))
+        self.assertNotEqual(a[0]["src"], b[0]["src"])                                        # 01.019 changed the level file
+
+    def test_fix_and_scenery_rows_of_one_level_file_agree_on_src(self):
+        # the src= of a level fix and of the scenery rows on the same file (level.lvx: no file=) must be the same file version;
+        # a stale src on one kind of row would turn it off with only a warning at launch
+        for t in ASTRO:
+            fx = S.fixes_for(self.rows(t)); sc = [S.parse_row(r) for r in self.rows(t, "scenery")]
+            for f in fx:
+                same = [r for r in sc if r["level"] == f["level"] and not r.get("file")]
+                self.assertTrue(same, t); self.assertEqual({r["src"] for r in same}, {f["src"]}, t)
 
     def test_no_object_name_in_the_rows(self):
         bad = re.compile(r"trigger_start|area_statue|statue_rail|joint88")
-        for rel in ("games/PPSA21564/game.tsv", "games/schema.tsv", "scripts/nps5lib/scenery.py", "tests/test_levelfix.py"):
+        for rel in ("games/PPSA21564/game.tsv", "games/PPSA21567/game.tsv", "games/PPSA21567/README.md", "games/schema.tsv",
+                    "scripts/nps5lib/scenery.py", "tests/test_levelfix.py"):
             for i, l in enumerate(open(os.path.join(REPO, rel)), 1):
                 if "bad = re.compile" in l: continue
                 self.assertIsNone(bad.search(l), "%s:%d" % (rel, i))

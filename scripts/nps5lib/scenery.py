@@ -36,8 +36,12 @@ Safety rules (every one is a test): whole <LevelObject> blocks are removed and e
 an object that anything else mentions by id (a link, any reference other than its children's Parent) is kept; an object with a
 kept child is kept (no Parent dangles); objects without a model, or of another class, are kept. The source must hash to `src=`
 (another game version is never edited blind: nothing is written and the reason is returned); the result is checked (object count,
-well-formed XML, every Parent still resolves) before it is written, and written atomically."""
-import collections, hashlib, json, os, re, sys, tempfile, time, xml.etree.ElementTree as ET
+well-formed XML, every Parent still resolves) before it is written, and written atomically.
+
+Package-backed game folder (ps5recomp tools/pkgref_stubs.py: <file>.nps5seg/manifest.json, format nps5pkgref/1, instead of <file>): with
+NPS5_PKG and NPS5_PKGFSD set (the runtime's own rule, pkg_settings) a level file that is only such a stub is read through the helper
+(PkgReader: protocol v1 as the runtime speaks it, hello / open / read); a real file always wins. Same src= check, same output."""
+import collections, errno, hashlib, json, os, re, subprocess, sys, tempfile, threading, time, xml.etree.ElementTree as ET
 
 PRESETS = ("full", "reduced", "minimal", "balanced", "performance")
 LEGACY_PRESETS = ("reduced", "minimal")                  # rows with the preset in the category column (v1.4.x form)
@@ -460,6 +464,115 @@ def _read(path):
         return f.read()
 
 
+PKGREF = "nps5pkgref/1"
+SEG_SUFFIX = ".nps5seg"
+PKG_READ_MAX = 512 << 20                                 # a level file is a few MB; the runtime's level fix reads at most this much
+PKG_TIMEOUT_S = 60                                       # one whole-file read through the helper (the runtime: 30 s per request)
+
+
+def pkg_settings(env):
+    """-> dict(helper, pkg, cache_dir) when NPS5_PKG and NPS5_PKGFSD are both set and non-empty (as the runtime decides), else None."""
+    env = env or {}
+    if env.get("NPS5_PKG") and env.get("NPS5_PKGFSD"):
+        return dict(helper=env["NPS5_PKGFSD"], pkg=env["NPS5_PKG"], cache_dir=env.get("NPS5_PKG_CACHE_DIR") or None)
+    return None
+
+
+def stub_manifest(path):
+    """<path>.nps5seg/manifest.json of a package-backed file -> (path inside the package, size); None when there is no valid one."""
+    try:
+        m = json.loads(_read(os.path.join(path + SEG_SUFFIX, "manifest.json")))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(m, dict) or m.get("format") != PKGREF:
+        return None
+    pp, n = m.get("pkg_path"), m.get("total_size")
+    if not isinstance(pp, str) or not pp or isinstance(n, bool) or not isinstance(n, int) or n < 0:
+        return None
+    return pp, n
+
+
+class PkgReader:
+    """Whole-file reads of package-backed files through the helper (`<helper> serve <pkg> [--cache-dir D]`, started on first use; close()
+    ends it). Any failure is an OSError (the caller turns it into a WARNING, like an unreadable plain file)."""
+
+    def __init__(self, cfg):
+        self.cfg, self.p, self.max_read = cfg, None, 65536
+
+    def _call(self, line):
+        self.p.stdin.write(line.encode("utf-8") + b"\n"); self.p.stdin.flush()
+        r = self.p.stdout.readline()
+        if not r:
+            raise OSError(errno.EIO, "package helper ended")
+        return r.rstrip(b"\n").decode("utf-8", "replace")
+
+    def _start(self):
+        cmd = [self.cfg["helper"], "serve", self.cfg["pkg"]] + (["--cache-dir", self.cfg["cache_dir"]] if self.cfg.get("cache_dir") else [])
+        self.p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        r = self._call("hello")
+        if not r.startswith("ok ") or "proto=1" not in r.split():
+            raise OSError(errno.EIO, "package helper: unexpected hello reply")
+        for tok in r.split():
+            if tok.startswith("max_read=") and tok[9:].isdigit():
+                self.max_read = max(1, min(int(tok[9:]), 4 << 20))
+
+    def read(self, pkg_path, size):
+        """-> the whole file. A helper that does not answer within PKG_TIMEOUT_S is killed (the read is then an OSError, never a hang)."""
+        t = threading.Timer(PKG_TIMEOUT_S, lambda: self.p and self.p.kill())
+        t.daemon = True
+        t.start()
+        try:
+            return self._read(pkg_path, size)
+        finally:
+            t.cancel()
+
+    def _read(self, pkg_path, size):
+        if size > PKG_READ_MAX:
+            raise OSError(errno.EFBIG, "package file too large (%d bytes)" % size)
+        if pkg_path != pkg_path.strip() or any(ord(c) < 0x20 or ord(c) == 0x7F for c in pkg_path):
+            raise OSError(errno.EINVAL, "package path cannot be sent to the helper")
+        try:
+            if self.p is None:
+                self._start()
+            r = self._call("open " + pkg_path).split()
+            if len(r) != 3 or r[0] != "ok" or not r[1].isdigit() or not r[2].isdigit():
+                raise OSError(errno.EIO, "package helper: open refused")
+            if int(r[2]) != size:
+                raise OSError(errno.EIO, "size in the package (%s) differs from the stub (%d)" % (r[2], size))
+            fid, buf = int(r[1]), bytearray()
+            while len(buf) < size:
+                want = min(size - len(buf), self.max_read)
+                r = self._call("read %d %d %d" % (fid, len(buf), want)).split()
+                if len(r) != 2 or r[0] != "ok" or not r[1].isdigit() or not 0 < int(r[1]) <= want:
+                    raise OSError(errno.EIO, "package helper: read failed")
+                d = self.p.stdout.read(int(r[1]))
+                if len(d) != int(r[1]):
+                    raise OSError(errno.EIO, "package helper: short payload")
+                buf += d
+            return bytes(buf)
+        except (BrokenPipeError, ValueError) as e:
+            raise OSError(errno.EIO, "package helper: %s" % e)
+
+    def close(self):
+        if self.p is None:
+            return
+        try:
+            self.p.stdin.close(); self.p.wait(timeout=10)
+        except Exception:
+            self.p.kill(); self.p.wait()
+        self.p = None
+
+
+def read_source(path, reader=None):
+    """The bytes of a game-folder file: the real file, else (reader given) the package-backed file its stub names. OSError otherwise."""
+    if os.path.isfile(path) or reader is None:
+        return _read(path)
+    m = stub_manifest(path)
+    if not m:
+        return _read(path)                                   # ENOENT, as before
+    return reader.read(*m)
+
+
 def _atomic_write(path, data):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".tmp-")
@@ -492,12 +605,17 @@ def file_key(rel):
     return row_key(len(r), r)
 
 
-def level_files(app0, level):
-    """-> {file key: relative path} of every *.lvx below the level folder (depth <= SUBLEVEL_DEPTH, no dot files or folders)."""
+def level_files(app0, level, pkg=False):
+    """-> {file key: relative path} of every *.lvx below the level folder (depth <= SUBLEVEL_DEPTH, no dot files or folders). pkg: a
+    package-backed file (<name>.lvx.nps5seg stub folder, no real <name>.lvx) counts as <name>.lvx."""
     root = os.path.join(app0, LEVELS_REL % level)
     out = collections.defaultdict(list)
     for r, ds, fs in os.walk(root):
         ds[:] = sorted(d for d in ds if not d.startswith("."))
+        if pkg:
+            stubs = [d[:-len(SEG_SUFFIX)] for d in ds if d.lower().endswith(".lvx" + SEG_SUFFIX)]
+            ds[:] = [d for d in ds if not d.lower().endswith(".lvx" + SEG_SUFFIX)]
+            fs = list(fs) + [s for s in stubs if s not in fs and stub_manifest(os.path.join(r, s))]
         for f in sorted(fs):
             if f.startswith(".") or not f.lower().endswith(".lvx"):
                 continue
@@ -507,12 +625,12 @@ def level_files(app0, level):
     return out
 
 
-def resolve_file(app0, level, key):
+def resolve_file(app0, level, key, pkg=False):
     """-> the relative path (below the level folder) of the one file whose `file=` key is `key`; None = level.lvx. Raises Skip unless
     exactly one file matches."""
     if key is None:
         return "level.lvx"
-    hits = level_files(app0, level).get(key, [])
+    hits = (level_files(app0, level, True) if pkg else level_files(app0, level)).get(key, [])
     if len(hits) != 1:
         raise Skip("%s: file=%s: %d matching files (exactly 1 needed; another game version?)" % (level, key, len(hits)))
     return hits[0]
@@ -528,12 +646,22 @@ def _jobs(rows, fixes):
     return jobs
 
 
-def generate(app0, scratch, tid, preset, rows, fixes=()):
+def generate(app0, scratch, tid, preset, rows, fixes=(), pkg=None):
     """Make (or reuse) the overlay folder of one preset (+ level fixes). -> (folder, [log lines]). Raises Skip with the reason when
     nothing can be made. A file that cannot be made (source is another game version, not readable, sanity check failed, file= matches
     no or two files) is left out alone: a stale file from an older run is removed so a wrong overlay can never be mounted, the others
     are still written and the reason is a `WARNING:` line. Only when every file failed is it a Skip. rows = scenery rows of this
-    preset (may be empty; category rows carry `keep`), fixes = parsed levelfix rows. The name of the folder is `preset`."""
+    preset (may be empty; category rows carry `keep`), fixes = parsed levelfix rows. The name of the folder is `preset`. pkg = pkg_settings()
+    of the launch: package-backed level files are read through the helper."""
+    reader = PkgReader(pkg) if pkg else None
+    try:
+        return _generate(app0, scratch, tid, preset, rows, fixes, reader)
+    finally:
+        if reader:
+            reader.close()
+
+
+def _generate(app0, scratch, tid, preset, rows, fixes, reader):
     base = overlay_dir(scratch, tid, preset, bool(fixes))
     meta_path = base + ".meta.json"        # beside the folder, never inside it: everything inside is mounted over the game folder
     try: meta = json.loads(_read(meta_path))
@@ -543,14 +671,14 @@ def generate(app0, scratch, tid, preset, rows, fixes=()):
         mkey = lv if fkey is None else "%s:%s" % (lv, fkey)
         label = lv if fkey is None else "%s file=%s" % (lv, fkey)
         try:
-            rel_in = resolve_file(app0, lv, fkey)
+            rel_in = resolve_file(app0, lv, fkey, reader is not None)
         except Skip as e:
             errors.append(str(e)); lines.append("WARNING: %s" % e); continue
         rel = LEVELS_REL % lv + "/" + rel_in
         dst = os.path.join(base, rel)
         src_path = os.path.join(app0, rel)
         try:
-            data = _read(src_path)
+            data = read_source(src_path, reader)
         except OSError as e:
             _drop(dst); msg = "%s: source not readable (%s)" % (label, e.strerror or e); errors.append(msg); lines.append("WARNING: " + msg); continue
         got = sha256_bytes(data)
@@ -683,15 +811,15 @@ class Live:
     generated file), at the fix-only file, or at the player's own game file when nothing applies. The runtime mounted the paths at
     start and opens whatever a link points at on the next level load. A link is swapped atomically (new link + os.replace)."""
 
-    def __init__(self, app0, scratch, tid, rows, fixes=()):
-        self.app0, self.scratch, self.tid = app0, scratch, tid
+    def __init__(self, app0, scratch, tid, rows, fixes=(), pkg=None):
+        self.app0, self.scratch, self.tid, self.pkg = app0, scratch, tid, pkg
         self.rows = [r for r in rows if r.get("cat")]
         self.fixes = list(fixes)
         self.dir = os.path.join(scratch, "scenery", tid, "live")
         self.warnings, self.items, self.mask = [], [], None
         for (lv, fkey) in _jobs(self.rows, self.fixes):
             try:
-                self.items.append((lv, resolve_file(app0, lv, fkey)))
+                self.items.append((lv, resolve_file(app0, lv, fkey, bool(pkg))))
             except Skip as e:
                 self.warnings.append(str(e))
 
@@ -711,7 +839,7 @@ class Live:
         base, lines = None, []
         if rows_m or self.fixes:
             try:
-                base, lines = generate(self.app0, self.scratch, self.tid, self.variant(mask), rows_m, self.fixes)
+                base, lines = generate(self.app0, self.scratch, self.tid, self.variant(mask), rows_m, self.fixes, self.pkg)
             except Skip as e:
                 lines = ["WARNING: %s" % e]
         changed = 0
