@@ -1,9 +1,6 @@
 # nativeps5 Metal presence manifest: for every (row key, GPU class) of our custom Metal rows, `ship` (the list must carry it) or `off:<reason>` (why not).
 # HASHES AND WORDS ONLY. tests/test_metal_expected.py fails when a ship row is missing from the list, a list row is missing here, or a row of the
 # previous release disappears without a reason. Update after a list change: python3 scripts/nps5lib/metalexpected.py update <game id> (see its --help text).
-# Seeded 2026-11-27 from the list at HEAD, the tags v1.2 to v1.4.3, tests/data/valfix_dropped.tsv, the list's own kk rows and the M6 timing flags.
-# Reasons: slower-<class> (kk row or M6 timing not faster), dropped-correctness:<commit> (valfix 9d9b5ca, shipgate b66a26e), mesh-pending, candidate-g18 (faster on M6, no g18 row yet),
-# untested-<class> (no timing or validation on that class), replaced-or-moved (an older tag shipped it; a faster mode or a re-keyed alias row serves it now).
 format	nps5-metal-expected	1
 title	PPSA21564 01.007.000
 prev	v1.4.3	c2e608a7c156e6ba30155b778b7ff3c45907139f6c7464ce03aed36840bdbc21
@@ -839,12 +836,12 @@ gfx	70e345eb9d6cb92c/2c115bfb0857ad5b	g18	ship	1
 gfx	70e345eb9d6cb92c/52285e3cc30fd4b2	g16	off:dropped-correctness:9d9b5ca	0
 gfx	70e345eb9d6cb92c/52285e3cc30fd4b2	g17	off:untested-g17	0
 gfx	70e345eb9d6cb92c/52285e3cc30fd4b2	g18	off:dropped-correctness:9d9b5ca	0
-gfx	70e345eb9d6cb92c/99dcbb7fbf19c881	g16	ship	0
+gfx	70e345eb9d6cb92c/99dcbb7fbf19c881	g16	off:dropped-correctness:shipgate-1201	0
 gfx	70e345eb9d6cb92c/99dcbb7fbf19c881	g17	off:untested-g17	0
-gfx	70e345eb9d6cb92c/99dcbb7fbf19c881	g18	ship	0
-gfx	70e345eb9d6cb92c/abc1761fbeec8021	g16	ship	0
+gfx	70e345eb9d6cb92c/99dcbb7fbf19c881	g18	off:dropped-correctness:shipgate-1201	0
+gfx	70e345eb9d6cb92c/abc1761fbeec8021	g16	off:dropped-correctness:shipgate-1201	0
 gfx	70e345eb9d6cb92c/abc1761fbeec8021	g17	off:untested-g17	0
-gfx	70e345eb9d6cb92c/abc1761fbeec8021	g18	ship	0
+gfx	70e345eb9d6cb92c/abc1761fbeec8021	g18	off:dropped-correctness:shipgate-1201	0
 gfx	70e345eb9d6cb92c/dfedb3efffc757ed	g16	off:dropped-correctness:9d9b5ca	0
 gfx	70e345eb9d6cb92c/dfedb3efffc757ed	g17	off:untested-g17	0
 gfx	70e345eb9d6cb92c/dfedb3efffc757ed	g18	ship	1
@@ -1253,9 +1250,9 @@ gfx	f157fc04bd2de1b8/e30d23821725aac2	g18	ship	1
 gfx	f347191aba839bf5/c9aa916974c8d223	g16	ship	1
 gfx	f347191aba839bf5/c9aa916974c8d223	g17	off:untested-g17	0
 gfx	f347191aba839bf5/c9aa916974c8d223	g18	ship	1
-gfx	f36e436c020af866/3b412d66c21111f9	g16	ship	0
+gfx	f36e436c020af866/3b412d66c21111f9	g16	off:dropped-correctness:shipgate-1201	0
 gfx	f36e436c020af866/3b412d66c21111f9	g17	off:untested-g17	0
-gfx	f36e436c020af866/3b412d66c21111f9	g18	ship	0
+gfx	f36e436c020af866/3b412d66c21111f9	g18	off:dropped-correctness:shipgate-1201	0
 gfx	f36e436c020af866/9568e8c4fe0eee2f	g16	ship	1
 gfx	f36e436c020af866/9568e8c4fe0eee2f	g17	off:edgeword-unenforced-g17	0
 gfx	f36e436c020af866/9568e8c4fe0eee2f	g18	off:untested-g18	0

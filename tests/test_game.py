@@ -35,6 +35,11 @@ level:*\t-skipIntro -lvl {name}\t20000:tap=cross\tscene:{name}\t150/180\tnew\tAn
 """
 
 
+# ASTRO BOT: PPSA21564 (01.007) and its EU package build PPSA21567 (01.019) are one game with two profiles; the
+# ASTRO-only words and rows belong to both.
+ASTRO_IDS = ("PPSA21564", "PPSA21567")
+
+
 def make(root, tid="PPSA00001", game_tsv=GAME, scenes=SCENES, extra=None):
     d = os.path.join(root, tid); os.makedirs(os.path.join(d, "pad"), exist_ok=True)
     open(os.path.join(d, "game.tsv"), "w").write(game_tsv)
@@ -365,7 +370,7 @@ class AstroListTwinsTests(unittest.TestCase):
 
     def test_other_titles_do_not(self):
         for tid in sorted(os.listdir(os.path.join(game.REPO, "games"))):
-            if tid == "PPSA21564" or not os.path.isfile(os.path.join(game.REPO, "games", tid, "game.tsv")):
+            if tid in ASTRO_IDS or not os.path.isfile(os.path.join(game.REPO, "games", tid, "game.tsv")):
                 continue
             for gpu in ("kyty", "anyps5"):
                 try:
@@ -392,7 +397,7 @@ class AstroIndirectMeshTests(unittest.TestCase):
 
     def test_other_titles_do_not(self):
         for tid in sorted(os.listdir(os.path.join(game.REPO, "games"))):
-            if tid == "PPSA21564" or not os.path.isfile(os.path.join(game.REPO, "games", tid, "game.tsv")):
+            if tid in ASTRO_IDS or not os.path.isfile(os.path.join(game.REPO, "games", tid, "game.tsv")):
                 continue
             for gpu in ("kyty", "anyps5"):
                 try:

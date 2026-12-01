@@ -569,7 +569,7 @@ class Profile(unittest.TestCase):
             if not os.path.isfile(os.path.join(REPO, "games", t, "game.tsv")): continue
             for kind in ("scenery", "sceneryset", "drawskip"):
                 rows = profile_rows(t, kind)
-                if t != "PPSA21564": self.assertEqual(rows, [], (t, kind))
+                if t not in ("PPSA21564", "PPSA21567"): self.assertEqual(rows, [], (t, kind))   # ASTRO BOT 01.007 and 01.019 EU
             for r in profile_rows(t, "scenery"): S.parse_row(r)
             for r in profile_rows(t, "sceneryset"): S.parse_set(r)
             for r in profile_rows(t, "drawskip"): S.parse_skip(r)
