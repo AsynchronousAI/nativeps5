@@ -1675,6 +1675,7 @@ KYTY_PRECISE_COND_WAITS	kyty		src/kernel/pthread.cpp
 KYTY_PRECISE_WRITE_RANGES	kyty		src/graphics/host_gpu/renderer/pipeline/descriptors.cpp
 KYTY_PRECISION_DUMP_DIR	kyty		src/graphics/host_gpu/renderer/pipeline/pipelineCache.cpp
 KYTY_PREDICATION_NO_DRAIN	kyty		src/graphics/guest_gpu/graphicsRun.cpp
+KYTY_PREPARE_CARD_NOTE	kyty	one line under the PREPARING SHADERS count (nps5 sets it on a resumed prepare pass: "resuming (N of M already prepared)"); unset = none	src/graphics/prepareCardNote.h
 KYTY_PREPARE_FLUSH_SYNC	kyty	prepfast S1: 1 = a list prepare calls the driver's nps5_kk_archive_flush instead of sleeping one flush period + 3 s	src/graphics/host_gpu/renderer/pipeline/pipelineCache.cpp
 KYTY_PREPARE_FLUSH_SYNC	nativeps5	set by NPS5_PREPARE_FLUSH_SYNC / NPS5_PREPARE_COMPACT	scripts/nps5lib/cache.py
 KYTY_PREPARE_FLUSH_WAIT_MS	kyty	how long the on-demand flush waits for the compile lock before the old sleep is used (default 60000)	src/graphics/host_gpu/renderer/pipeline/pipelineCache.cpp
