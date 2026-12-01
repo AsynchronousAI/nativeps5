@@ -94,7 +94,11 @@ def read_register(repo, tid):
     if not os.path.isfile(p):
         return None, []
     with open(p, encoding="utf-8") as f:
-        return parse_register(f.read())
+        rows, bad = parse_register(f.read())
+    # A register copied from another profile keeps the source's title column (PPSA21567 from PPSA21564, 2026-12-01): every row names
+    # its own profile folder, so a copied row cannot pass as validated for this title.
+    bad += ["line %d: title %s is not this profile's (%s)" % (r["line"], r["title"], tid) for r in rows if r["title"] != tid]
+    return rows, bad
 
 
 # ---------------------------------------------------------------- composition
