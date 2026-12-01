@@ -20,10 +20,14 @@ game FAILS on ANY shader, pipeline or compute compile before the launch line or 
   the gate prints the allowlist entry count and allowed total on every run so it cannot grow silently.
 
 CUSTOM SHADERS (v1.4.6): a release must not silently drop our custom Metal shaders. The committed baseline scripts/gates/custom/<ID>.tsv
-(gpu_class, route, min_kernels_matched, min_pairs_matched, min_compute_used, min_gfx_used, evidence, reason; COUNTS only, never keys/hashes)
+(gpu_class, route, min_kernels_matched, min_pairs_matched, min_compute_used, min_gfx_used, evidence, reason[, min_compute_distinct,
+min_gfx_distinct]; COUNTS only, never keys/hashes)
 is the floor per title + route + GPU class. prepare FAILS when "Metal shaders: N of M listed kernels and P of Q listed pairs match on this Mac"
 is missing (custom shaders off) or below min_kernels_matched / min_pairs_matched, and on any "N failed to compile" > 0. game FAILS when the
-"[kk-mslinject] override" (compute) / "[kk-mslinject] gfx override" (graphics) events of the run are fewer than min_compute_used / min_gfx_used.
+"[kk-mslinject] override" (compute) / "[kk-mslinject] gfx override" (graphics) events of the run are fewer than min_compute_used / min_gfx_used, and (optional columns,
+"distinct + tolerance", USER 2026-12-01) when the number of DISTINCT overrides is below min_compute_distinct / min_gfx_distinct: where the
+use count was measured to vary run to run (g17 Sky Garden graphics 53..57) the use floor is the low end of that band and the distinct floor
+catches a dropped row at any use count. The distinct floor is a count (the floor file holds no keys), so it cannot tell one row from another.
 No baseline row for the title / route / GPU class = a WARN line "no baseline", never a FAIL. The counts are printed on every run."""
 import os, re, sys
 
@@ -32,6 +36,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ALLOW_DIR = os.path.join(HERE, "..", "gates", "allow")
 CUSTOM_DIR = os.path.join(HERE, "..", "gates", "custom")
 CUSTOM_COLS = ["gpu_class", "route", "min_kernels_matched", "min_pairs_matched", "min_compute_used", "min_gfx_used", "evidence", "reason"]
+CUSTOM_OPT = ["min_compute_distinct", "min_gfx_distinct"]      # optional columns 9-10: an integer, or '-' (no distinct floor)
 KINDS = {"prepare_shaders_skipped", "prepare_graphics_skipped", "game_shaders_compiled", "game_pipelines_compiled",
          "game_libraries_compiled", "game_compute_built", "game_metallib_miss"}
 
@@ -79,11 +84,16 @@ def read_custom(path):
         if not line.strip() or line.lstrip().startswith("#"):
             continue
         f = line.rstrip("\n").split("\t")
-        if len(f) < 8 or not all(x.strip() for x in f[:2] + f[6:8]) or not all(x.strip().isdigit() for x in f[2:6]):
-            raise ValueError("%s:%d: need %s (counts are integers; evidence and reason required)" % (path, n, "<TAB>".join(CUSTOM_COLS)))
+        opt = [x.strip() for x in f[8:10]]
+        if (len(f) < 8 or len(f) > 10 or not all(x.strip() for x in f[:2] + f[6:8]) or not all(x.strip().isdigit() for x in f[2:6])
+                or not all(x == "-" or x.isdigit() for x in opt)):
+            raise ValueError("%s:%d: need %s[<TAB>%s] (counts are integers or '-' for the optional ones; evidence and reason required)" % (
+                path, n, "<TAB>".join(CUSTOM_COLS), "<TAB>".join(CUSTOM_OPT)))
         r = dict(zip(CUSTOM_COLS, (x.strip() for x in f)))
         for k in CUSTOM_COLS[2:6]:
             r[k] = int(r[k])
+        for k, v in zip(CUSTOM_OPT, opt + ["-"] * (2 - len(opt))):
+            r[k] = None if v == "-" else int(v)
         rows.append(r)
     return rows
 
@@ -146,11 +156,20 @@ def custom_game(text, rows, gpu=None, route=None):
         warn.append("custom shaders: no baseline (%s)" % why)
         return info, bad, warn
     minc, ming = max(r["min_compute_used"] for r in sel), max(r["min_gfx_used"] for r in sel)
+    dists = lambda k: [r[k] for r in sel if r.get(k) is not None]
+    mincd, mingd = max(dists("min_compute_distinct"), default=None), max(dists("min_gfx_distinct"), default=None)
     if len(comp) < minc:
         bad.append("custom shaders: %d compute overrides used, baseline %d (route %s, GPU class %s)" % (len(comp), minc, sel[0]["route"], gpu))
     if len(gfx) < ming:
         bad.append("custom shaders: %d graphics overrides used, baseline %d (route %s, GPU class %s)" % (len(gfx), ming, sel[0]["route"], gpu))
-    info.append("custom shaders baseline (route %s, GPU class %s): >= %d compute, >= %d graphics" % (sel[0]["route"], gpu, minc, ming))
+    # distinct + tolerance (USER 2026-12-01): where run-to-run noise was measured, the use count floor is the low end of the noise band and
+    # the number of DISTINCT overrides must reach the baseline's on its own: a dropped row fails however often the others fire.
+    if mincd is not None and len(set(comp)) < mincd:
+        bad.append("custom shaders: %d distinct compute overrides, baseline %d (route %s, GPU class %s)" % (len(set(comp)), mincd, sel[0]["route"], gpu))
+    if mingd is not None and len(set(gfx)) < mingd:
+        bad.append("custom shaders: %d distinct graphics overrides, baseline %d (route %s, GPU class %s)" % (len(set(gfx)), mingd, sel[0]["route"], gpu))
+    dtxt = lambda d: "" if d is None else " (%d distinct)" % d
+    info.append("custom shaders baseline (route %s, GPU class %s): >= %d compute%s, >= %d graphics%s" % (sel[0]["route"], gpu, minc, dtxt(mincd), ming, dtxt(mingd)))
     return info, bad, warn
 
 

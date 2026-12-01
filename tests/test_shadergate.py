@@ -199,8 +199,48 @@ class CustomShaders(unittest.TestCase):
         self.assertEqual({c: (r["route"], r["min_kernels_matched"], r["min_pairs_matched"]) for c, r in eu.items()},
                          {"g16@os27": ("underwater_aerial_garden", 68, 100), "g18@os27": ("underwater_aerial_garden", 68, 100),
                           "g17@os27": ("underwater_aerial_garden", 106, 100)})
-        self.assertEqual((eu["g17@os27"]["min_compute_used"], eu["g17@os27"]["min_gfx_used"]), (21, 57))
+        # distinct + tolerance (USER 2026-12-01): graphics use >= 53 (noise band 53..57) AND 22 distinct pairs; compute strict
+        self.assertEqual((eu["g17@os27"]["min_compute_used"], eu["g17@os27"]["min_gfx_used"]), (21, 53))
+        self.assertEqual((eu["g17@os27"]["min_compute_distinct"], eu["g17@os27"]["min_gfx_distinct"]), (None, 22))
+        for c in ("g16@os27", "g18@os27"):
+            self.assertEqual((eu[c]["min_compute_distinct"], eu[c]["min_gfx_distinct"]), (None, None))
         self.assertEqual(G.custom_rows(list(eu.values()), "g16@os27", "underwater_aerial_garden")[0][0]["min_gfx_used"], 0)
+
+    def test_distinct_and_tolerance(self):
+        """USER 2026-12-01: all baseline distinct pairs must fire AND the use count must reach the low end of the noise band."""
+        row = dict(ROW, gpu_class="g17@os27", route="underwater_aerial_garden", min_compute_used=21, min_gfx_used=53,
+                   min_compute_distinct=None, min_gfx_distinct=22)
+
+        def gfx(uses, distinct):
+            return "".join("[kk-mslinject] gfx override %016x/%016x 2.2 ms\n" % (i % distinct, i % distinct) for i in range(uses))
+
+        def judge(uses, distinct):
+            comp = "".join("[kk-mslinject] override %016x local_size 64 1 1 (KK 32 1 1) 1.3 ms async\n" % i for i in range(21))
+            return G.judge_game(game(extra=comp + gfx(uses, distinct)), None, [row], None, "underwater_aerial_garden")
+
+        ok, lines = judge(53, 22)                       # 53 uses, all 22 distinct pairs: inside the band
+        self.assertTrue(ok, lines)
+        self.assertIn(">= 53 graphics (22 distinct)", "\n".join(lines))
+        self.assertTrue(judge(57, 22)[0])
+        ok, lines = judge(52, 22)                       # below the band
+        self.assertFalse(ok)
+        self.assertIn("52 graphics overrides used, baseline 53", "\n".join(lines))
+        ok, lines = judge(200, 21)                      # one distinct pair missing fails even at a high use count
+        self.assertFalse(ok)
+        self.assertIn("21 distinct graphics overrides, baseline 22", "\n".join(lines))
+
+    def test_optional_distinct_columns_parse(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "a.tsv")
+            open(p, "w").write("g17@os27\tr\t1\t2\t3\t4\te\tr\t-\t22\n")
+            r = G.read_custom(p)[0]
+            self.assertEqual((r["min_compute_distinct"], r["min_gfx_distinct"]), (None, 22))
+            open(p, "w").write("g17@os27\tr\t1\t2\t3\t4\te\tr\n")          # 8 columns: no distinct floor
+            self.assertEqual(G.read_custom(p)[0]["min_gfx_distinct"], None)
+            for bad in ("g17@os27\tr\t1\t2\t3\t4\te\tr\tx\t22\n", "g17@os27\tr\t1\t2\t3\t4\te\tr\t1\t2\t3\n"):
+                open(p, "w").write(bad)
+                with self.assertRaises(ValueError):
+                    G.read_custom(p)
 
     def test_bad_baseline_row_is_refused(self):
         with tempfile.TemporaryDirectory() as d:
