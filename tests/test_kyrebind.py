@@ -353,11 +353,48 @@ class Files(unittest.TestCase):
                 self.assertEqual(R.main(["rebind", p["up.kyplst"], p["table.tsv"], target]), 2)
                 self.assertFalse(os.path.exists(target))
                 os.environ["NPS5_LIST_REBIND_SHIP"] = "1"
-                self.assertEqual(R.main(["rebind", p["up.kyplst"], p["table.tsv"], target]), 0)
+                self.assertEqual(R.main(["rebind", p["up.kyplst"], p["table.tsv"], target]), 2)          # ship needs the rig's codegen
+                self.assertFalse(os.path.exists(target))
+                self.assertEqual(R.main(["rebind", p["up.kyplst"], p["table.tsv"], target, "--codegen", "other"]), 2)
+                self.assertFalse(os.path.exists(target))
+                fp = R.table_fingerprint(p["table.tsv"])
+                self.assertEqual(R.main(["rebind", p["up.kyplst"], p["table.tsv"], target, "--codegen", fp]), 0)
             finally:
                 os.environ.pop("NPS5_LIST_REBIND_SHIP", None)
                 if old is not None:
                     os.environ["NPS5_LIST_REBIND_SHIP"] = old
+
+    # review 2026-12-01: the ship guard looked at abspath only, so a symlinked directory into games/ passed it
+    def test_games_tree_through_a_symlink_needs_the_ship_switch(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = self.write(d)
+            R.main(["table", p["programs.bin"], p["table.tsv"]])
+            os.makedirs(os.path.join(d, "games", "PPSA00000"))
+            link = os.path.join(d, "elsewhere")
+            os.symlink(os.path.join(d, "games", "PPSA00000"), link)
+            old = os.environ.pop("NPS5_LIST_REBIND_SHIP", None)
+            try:
+                self.assertEqual(R.main(["rebind", p["up.kyplst"], p["table.tsv"], os.path.join(link, "pipelines.kyplst")]), 2)
+                self.assertEqual(os.listdir(os.path.join(d, "games", "PPSA00000")), [])
+            finally:
+                if old is not None:
+                    os.environ["NPS5_LIST_REBIND_SHIP"] = old
+
+    # review 2026-12-01: the table names its codegen fingerprint but nothing compared it with the rig
+    def test_codegen_guard_refuses_a_table_of_another_rig(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = self.write(d)
+            R.main(["table", p["programs.bin"], p["table.tsv"]])
+            fp = R.table_fingerprint(p["table.tsv"])
+            self.assertTrue(fp)
+            self.assertEqual(R.main(["rebind", p["up.kyplst"], p["table.tsv"], p["out.kyplst"], "--codegen", fp + "x"]), 2)
+            self.assertFalse(os.path.exists(p["out.kyplst"]))
+            self.assertEqual(R.main(["rebind", p["up.kyplst"], p["table.tsv"], p["out.kyplst"], "--codegen", fp]), 0)
+            bare = os.path.join(d, "bare.tsv")
+            with open(p["table.tsv"]) as f, open(bare, "w") as g:
+                g.write("".join(l for l in f if not l.startswith("#codegen")))
+            self.assertIsNotNone(R.codegen_guard(bare, fp))                                     # no fingerprint: cannot match
+            self.assertIsNone(R.codegen_guard(bare, None))                                      # not asked: local use as before
 
     def test_usage_and_unreadable(self):
         with tempfile.TemporaryDirectory() as d:

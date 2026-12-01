@@ -19,12 +19,15 @@ Commands (python3 -I scripts/nps5lib/kyrebind.py ...):
                                           Bindings follow the build, its codegen words AND the host device (uniform-buffer
                                           bindings need a device feature KosmicKrisp does not have): the table names the cache's
                                           codegen fingerprint and holds for that one only.
-    rebind LIST TABLE.tsv OUT [--device apple|keep] [--max-push N]
+    rebind LIST TABLE.tsv OUT [--device apple|keep] [--max-push N] [--codegen FINGERPRINT]
                                           OUT = LIST with every pipeline converted; pipelines with a stage the table does not
-                                          hold are dropped and counted. Writes OUT.rebind.txt (inputs, counts).
+                                          hold are dropped and counted. Writes OUT.rebind.txt (inputs, counts). --codegen names
+                                          the codegen fingerprint of the rig the list is for: a table of another one is refused
+                                          (its bindings are another build's / words' / device's). Required with the ship switch.
     compare CONVERTED REFERENCE           how many REFERENCE records (real run-time records) CONVERTED reproduces exactly
-Off by default: nothing calls this; a converted list is a local file. Writing under games/ needs NPS5_LIST_REBIND_SHIP=1 (lists
-derived from other people's recordings are shipped only by a USER decision).
+Off by default: nothing calls this; a converted list is a local file. Writing under games/ (also through a symlink) needs
+NPS5_LIST_REBIND_SHIP=1 and --codegen equal to the table's fingerprint (lists derived from other people's recordings are shipped only
+by a USER decision, and only for the rig the table was made on).
 Exit: 0 ok, 1 nothing converted / nothing reproduced, 2 usage or unreadable input."""
 import hashlib, os, struct, subprocess, sys
 
@@ -511,8 +514,21 @@ def compare(converted_path, reference_path):
 
 
 def _under_games(path):
-    parts = os.path.abspath(path).split(os.sep)
-    return "games" in parts[:-1]
+    """True when PATH lands in a games/ tree, also through a symlinked directory (review 2026-12-01: abspath alone let
+    /tmp/link/pipelines.kyplst with /tmp/link -> <repo>/games/PPSA... past the ship switch)."""
+    return any("games" in p.split(os.sep)[:-1] for p in (os.path.abspath(path), os.path.realpath(path)))
+
+
+def codegen_guard(table_path, want):
+    """None when the table may be used for a rig with codegen fingerprint WANT (None = not asked), else the reason."""
+    if want is None:
+        return None
+    have = table_fingerprint(table_path)
+    if not have:
+        return "%s names no codegen fingerprint: it cannot be matched to the rig %s" % (table_path, want)
+    if have != want:
+        return "%s is for codegen %s, not the rig's %s: its bindings are another build's, words' or device's" % (table_path, have, want)
+    return None
 
 
 def main(argv):
@@ -524,17 +540,27 @@ def main(argv):
             print("kyrebind: %(permutations)d permutations of %(sources)d sources, %(unreadable)d unreadable, %(conflicting)d conflicting" % st)
             return 0 if table else 1
         if len(argv) >= 4 and argv[0] == "rebind":
-            device, max_push, rest = "apple", MAX_PUSH_DESCRIPTORS, argv[4:]
+            device, max_push, codegen, rest = "apple", MAX_PUSH_DESCRIPTORS, None, argv[4:]
             while rest:
                 if rest[0] == "--device" and len(rest) >= 2 and rest[1] in ("apple", "keep"):
                     device = rest[1]
                 elif rest[0] == "--max-push" and len(rest) >= 2 and rest[1].isdigit():
                     max_push = int(rest[1])
+                elif rest[0] == "--codegen" and len(rest) >= 2 and rest[1].strip():
+                    codegen = rest[1].strip()
                 else:
                     raise FormatError("unknown option %s" % rest[0])
                 rest = rest[2:]
-            if _under_games(argv[3]) and os.environ.get("NPS5_LIST_REBIND_SHIP") != "1":
-                print("kyrebind: %s is in a games/ tree: a converted list is local until the USER decides (NPS5_LIST_REBIND_SHIP=1)" % argv[3], file=sys.stderr)
+            if _under_games(argv[3]):
+                if os.environ.get("NPS5_LIST_REBIND_SHIP") != "1":
+                    print("kyrebind: %s is in a games/ tree: a converted list is local until the USER decides (NPS5_LIST_REBIND_SHIP=1)" % argv[3], file=sys.stderr)
+                    return 2
+                if codegen is None:
+                    print("kyrebind: writing into a games/ tree needs --codegen FINGERPRINT (the rig the list ships for)", file=sys.stderr)
+                    return 2
+            why = codegen_guard(argv[2], codegen)
+            if why:
+                print("kyrebind: %s" % why, file=sys.stderr)
                 return 2
             st = rebind_file(argv[1], argv[2], argv[3], device, max_push)
             print("kyrebind: %(pipelines)d pipelines: %(converted)d converted, %(unchanged)d already ours, %(no_module)d without a module "
