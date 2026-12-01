@@ -24,6 +24,9 @@ Commands (python3 -I scripts/nps5lib/kyrebind.py ...):
                                           hold are dropped and counted. Writes OUT.rebind.txt (inputs, counts). --codegen names
                                           the codegen fingerprint of the rig the list is for: a table of another one is refused
                                           (its bindings are another build's / words' / device's). Required with the ship switch.
+                                          --device apple also puts the shader rows' device fields in this device's form (mesh key
+                                          layout + subgroup/split/passes, compute LDS placement) and drops graphics permutations
+                                          that no pipeline uses and the table cannot build (they only fail the prepare gate).
     inputs PROGRAMS.bin OUT.tsv           the stage inputs of every PIXEL program in a program cache (keys and input slots, no code):
                                           what `link` needs from OUR build's translation of each pixel permutation.
     link LIST INPUTS.tsv OUT [--ps-per-vertex unpack|off|raw]
@@ -869,6 +872,138 @@ def carry_file(old_path, map_path, donor_paths, out_path):
     return st
 
 
+# ---- device rows: shader-row fields our build derives from the host device ------------------------------------------------
+# A list of another build or device carries, in its SHADER rows, fields the replay re-derives on this device. Two of them decide
+# whether our run ever asks for the permutation (box 3, 2026-12-01, rebind3):
+#  mesh     upstream rows use the static-key layout before `passes` and the tessellation word (24 words where ours has 26), and the
+#           recorder's host subgroup size and split-groups flag. The replay rebuilds the key from the input info with this device's
+#           values (ShaderPrecompile source load, pipelineCache.cpp), so the module is fine, but the ROW's key is not the module's:
+#           `table` lookups miss and every upstream mesh pipeline was dropped (199 of 199; booster_construction then compiled
+#           4 mesh+pixel pipelines live that upstream holds). Upgrade: subgroup and split = this device's, + passes, + tess 0.
+#  compute  LDS above the device's shared-memory limit (ASTRO: 48 KiB, KosmicKrisp 32 KiB) lives in a device buffer (PlanComputeLds:
+#           lds_storage + key bit 31). The replay takes lds_storage from the stored input info as it is, so an upstream row with it
+#           off compiles a 48 KiB threadgroup and KosmicKrisp refuses the pipeline (the prepare gate's 2 failed compute prewarms).
+APPLE_MESH_SUBGROUP, APPLE_MESH_SPLIT, APPLE_MESH_MAX_INVOCATIONS = 32, 1, 1024   # M5/M4 KosmicKrisp (program cache, 9 of 9 rows)
+APPLE_MAX_SHARED_BYTES = 32768                             # maxComputeSharedMemorySize, KosmicKrisp
+STAGE_MESH, STAGE_COMPUTE = 5, 4
+COMPUTE_LDS_STORAGE = {96: 60}                             # offsetof(ShaderComputeInputInfo, lds_storage) by stored info size
+_STATIC_TAGS = (0x1d500000, 0x55c90000, 0x1b5e0000, 0x7e7e0000)
+MESH_OLD_WORDS, MESH_NEW_WORDS = 14, 16                    # words after threads_num[0]: old layout, ours (+ passes, + tess)
+
+
+def mesh_block_at(static):
+    """Index of threads_num[0] in a vertex/mesh static key (BuildStageStaticKey), or None when the key does not read as one."""
+    w = list(static)
+    i = 8
+    while i < len(w):
+        if w[i] == 0x7A11A5:
+            if i + 1 >= len(w):
+                return None
+            i += 2 + bin(w[i + 1]).count("1")
+        elif (w[i] & 0xffff0000) in _STATIC_TAGS:
+            i += 1
+        else:
+            break
+    if i >= len(w) or w[i] not in (0, 1):
+        return None
+    if w[i] == 1:                                          # clip space scale/offset/half extent: not seen on mesh rows
+        return None
+    return i + 1 if i + 1 < len(w) else None
+
+
+def mesh_passes(threads, wave, subgroup, max_invocations):
+    """MeshInputInfo::PassesFor (shader.h)."""
+    waves = (threads[0] * threads[1] * threads[2] + wave - 1) // wave
+    host = waves * min(subgroup, wave)
+    for count in range(1, waves + 1):
+        if waves % count == 0 and host // count <= max_invocations:
+            return count
+    return 1 if waves == 0 else 0
+
+
+def upgrade_mesh_static(static, subgroup=APPLE_MESH_SUBGROUP, split=APPLE_MESH_SPLIT, max_invocations=APPLE_MESH_MAX_INVOCATIONS):
+    """-> (static in our layout with this device's mesh words, 'upgraded' | 'device' | 'ours' | 'unknown')."""
+    at = mesh_block_at(static)
+    w = list(static)
+    if at is None or w[at] == 0:
+        return tuple(static), "unknown"
+    rest = len(w) - at - 1
+    if rest == MESH_OLD_WORDS:
+        how = "upgraded"
+    elif rest == MESH_NEW_WORDS:
+        how = "ours"
+    else:
+        return tuple(static), "unknown"
+    t = (w[at], w[at + 1], w[at + 2])
+    wave = w[at + 3]
+    w[at + 4] = subgroup
+    w[at + 13] = split
+    passes = mesh_passes(t, wave, subgroup, max_invocations)
+    if how == "upgraded":
+        w += [passes, 0]
+    else:
+        w[at + 15] = passes
+        if tuple(w) != tuple(static):
+            how = "device"
+    return tuple(w), how
+
+
+def place_compute_lds(row, limit=APPLE_MAX_SHARED_BYTES):
+    """A compute row with its LDS placed as PlanComputeLds places it on this device. -> (row, changed)."""
+    at = COMPUTE_LDS_STORAGE.get(len(row["info"]))
+    if row["stage"] != STAGE_COMPUTE or at is None or len(row["static"]) < 5:
+        return row, False
+    lds = row["static"][4] & 0xffff
+    want = 1 if lds * 4 > limit else 0
+    static = list(row["static"])
+    static[4] = lds | (want << 31)
+    info = bytearray(row["info"])
+    info[at] = want
+    if tuple(static) == tuple(row["static"]) and bytes(info) == row["info"]:
+        return row, False
+    return dict(row, static=tuple(static), info=bytes(info)), True
+
+
+def device_rows(rows, max_shared=APPLE_MAX_SHARED_BYTES, mesh_subgroup=APPLE_MESH_SUBGROUP, mesh_split=APPLE_MESH_SPLIT,
+                mesh_max_invocations=APPLE_MESH_MAX_INVOCATIONS):
+    """Shader rows with the device-derived fields of this device (above). -> (rows, stats)."""
+    st = dict(mesh_upgraded=0, mesh_device=0, mesh_unknown=0, compute_lds_placed=0)
+    out = []
+    for row in rows:
+        if row["stage"] == STAGE_MESH:
+            static, how = upgrade_mesh_static(row["static"], mesh_subgroup, mesh_split, mesh_max_invocations)
+            if how == "upgraded":
+                st["mesh_upgraded"] += 1
+            elif how == "device":
+                st["mesh_device"] += 1
+            elif how == "unknown":
+                st["mesh_unknown"] += 1
+            row = dict(row, static=static)
+        elif row["stage"] == STAGE_COMPUTE:
+            row, changed = place_compute_lds(row, max_shared)
+            st["compute_lds_placed"] += changed
+        out.append(row)
+    return out, st
+
+
+def prune_unbuildable(rows, perms, pipes, buildable):
+    """Drops graphics permutations no pipeline uses AND the table cannot build (buildable(perm index) False): the prepare would only
+    skip them ("not-published", a release-gate FAIL; carried 01.007 pixel rows whose pipelines `rebind` dropped). Compute
+    permutations stay (they have no pipeline records). Rows left without permutations go too. -> (rows, perms, pipes, dropped)."""
+    used = {p for pipe in pipes for p, _pl, _b in pipe["stages"]}
+    keep = [i for i, pm in enumerate(perms)
+            if i in used or rows[pm[0]]["stage"] == STAGE_COMPUTE or buildable(i)]
+    if len(keep) == len(perms):
+        return rows, perms, pipes, 0
+    had_perm = {pm[0] for pm in perms}
+    keep_rows = sorted({perms[i][0] for i in keep} | (set(range(len(rows))) - had_perm))
+    row_at = {r: n for n, r in enumerate(keep_rows)}
+    perm_at = {p: n for n, p in enumerate(keep)}
+    new_perms = [(row_at[perms[p][0]],) + tuple(perms[p][1:]) for p in keep]
+    new_pipes = [dict(p, stages=[(perm_at[s[0]],) + tuple(s[1:]) for s in p["stages"]]) for p in pipes]
+    return [rows[r] for r in keep_rows], new_perms, new_pipes, len(perms) - len(keep)
+
+
 # ---- the conversion ---------------------------------------------------------------------------------------------------------
 def split_words(pipe):
     sw = pipe["snapshot_words"]
@@ -901,22 +1036,26 @@ def rebind_pipeline(pipe, stage_rows, device="apple", max_push=MAX_PUSH_DESCRIPT
                 words=tuple(snapshot) + (len(sig),) + tuple(sig))
 
 
+def table_lookup(table, key, st=None):
+    """The table row of a permutation. A vertex key with a PS alias block that the table lacks takes the bindings of its
+    twin without the block: the block changes the outputs, never the descriptors (94 of 94 such pairs in the 01.019 union
+    program cache, 2026-12-01), so `link`ed rows convert without another table prepare."""
+    row = table.get(key)
+    if row is None and key[0] == STAGE_VERTEX:
+        bare, had = strip_aliases(key[7])
+        if had:
+            row = table.get(key[:7] + (bare,) + key[8:])
+            if row is not None and st is not None:
+                st["alias_twin"] += 1
+    return row
+
+
 def rebind_list(shaders, perms, pipes, table, device="apple", max_push=MAX_PUSH_DESCRIPTORS):
     """-> (converted pipelines, merged where two records became one; stats)."""
     st = dict(pipelines=len(pipes), converted=0, unchanged=0, no_module=0, bad=0, merged=0, out=0, alias_twin=0)
 
     def lookup(key):
-        """The table row of a permutation. A vertex key with a PS alias block that the table lacks takes the bindings of its
-        twin without the block: the block changes the outputs, never the descriptors (94 of 94 such pairs in the 01.019 union
-        program cache, 2026-12-01), so `link`ed rows convert without another table prepare."""
-        row = table.get(key)
-        if row is None and key[0] == STAGE_VERTEX:
-            bare, had = strip_aliases(key[7])
-            if had:
-                row = table.get(key[:7] + (bare,) + key[8:])
-                if row is not None:
-                    st["alias_twin"] += 1
-        return row
+        return table_lookup(table, key, st)
 
     out, index = [], {}
     for pipe in pipes:
@@ -952,11 +1091,21 @@ def _sha(path):
 
 def rebind_file(list_path, table_path, out_path, device="apple", max_push=MAX_PUSH_DESCRIPTORS):
     version, secs, shaders, perms, pipes = read_list(list_path)
-    out, st = rebind_list(shaders, perms, pipes, read_table(table_path), device, max_push)
-    for s in secs:
-        if s["id"] == SEC_PIPES:
-            s["raw"] = encode_pipes(out)
-    data = K.write_sections(version, secs, changed={SEC_PIPES})
+    by = {s["id"]: s for s in secs}
+    rows = decode_shader_rows(by[SEC_SHADERS]["raw"])
+    dst = dict(mesh_upgraded=0, mesh_device=0, mesh_unknown=0, compute_lds_placed=0)
+    if device == "apple":                                  # shader rows first: the table is keyed by OUR rows' keys
+        rows, dst = device_rows(rows)
+        shaders = decode_shaders(encode_shader_rows(rows))
+    table = read_table(table_path)
+    out, st = rebind_list(shaders, perms, pipes, table, device, max_push)
+    st.update(dst)
+    rows, perms, out, st["orphans_dropped"] = prune_unbuildable(
+        rows, perms, out, lambda i: table_lookup(table, perm_key(shaders, perms, i)) is not None)
+    by[SEC_SHADERS]["raw"] = encode_shader_rows(rows)
+    by[SEC_PERMS]["raw"] = struct.pack("<I", len(perms)) + b"".join(struct.pack("<III", s, c, len(sp)) + sp for s, c, sp in perms)
+    by[SEC_PIPES]["raw"] = encode_pipes(out)
+    data = K.write_sections(version, secs, changed={SEC_SHADERS, SEC_PERMS, SEC_PIPES})
     K.read_sections(data)                                  # the written file must read back with valid checksums
     with open(out_path + ".tmp", "wb") as f:
         f.write(data)
@@ -1035,7 +1184,9 @@ def main(argv):
                 return 2
             st = rebind_file(argv[1], argv[2], argv[3], device, max_push)
             print("kyrebind: %(pipelines)d pipelines: %(converted)d converted, %(unchanged)d already ours, %(no_module)d without a module "
-                  "in the table, %(bad)d unreadable; %(merged)d merged -> %(out)d written" % st)
+                  "in the table, %(bad)d unreadable; %(merged)d merged -> %(out)d written; rows: %(mesh_upgraded)d mesh keys upgraded, "
+                  "%(mesh_device)d mesh device words, %(mesh_unknown)d mesh unread, %(compute_lds_placed)d compute LDS placed; "
+                  "%(orphans_dropped)d unbuildable permutations without a pipeline dropped" % st)
             return 0 if st["out"] else 1
         if len(argv) == 3 and argv[0] == "inputs":
             with open(argv[1], "rb") as f:
