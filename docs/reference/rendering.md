@@ -135,9 +135,26 @@ compositor magnified it 2x; the text was a 13-pixel bitmap font.
 A scaler at present has nothing to upscale unless the display buffer shrinks, and then it scales the HUD too (the
 "720p plus MetalFX is too blurry" result on PPSA30552). PPSA21564 already has its own temporal upscale pass before
 the HUD (scene at the DRS size -> anti-aliasing -> temporal upscale to 2432x1368 -> post -> UI and composite at 4K).
-Replacing that one pass with MetalFX is the right place; the hook is built and **not validated**: the pass matcher
-has not engaged on this game build. A lower internal resolution with the game's own upscaler works: all scene passes
-at 1280x720 gave 35.4 ms on the world map with a steady picture.
+Replacing that one pass with MetalFX is the right place (`KYTY_METALFX=spatial|temporal|off`). A lower internal
+resolution with the game's own upscaler works: all scene passes at 1280x720 gave 35.4 ms on the world map with a
+steady picture.
+
+On macOS 26+, KosmicKrisp `nps5_kk_cmd_metalfx` drives `MTL4FXTemporalScaler` / `MTL4FXSpatialScaler` (when
+upscaling is set to `temporal` or `spatial`), and `nps5_kk_cmd_metalfx_prep` + `nps5_kk_cmd_metalfx_fg`
+drive `MTL4FXFrameInterpolator` for 2x frame generation (`KYTY_METALFX_FG=1`, paced by `KYTY_METALFX_FG_PACE=1`
+in the swapchain presenter).
+
+Status. The pass matcher **engages on 01.007**; the picture quality is **not validated** (a playtest is pending).
+`temporal` is a quality option, not a speed-up. Frame generation is **experimental**: it costs 13-22 ms of GPU time per
+generated 4K frame on an M4 Pro, has known artefacts, and is off by default. Both can be switched at runtime from the
+macOS menu bar's **Graphics** menu when `KYTY_MACOS_MENUBAR=1` (the menu bar is off by default, so the application keeps
+its own menu); `Cmd+Q` shuts Kyty down gracefully with or without it.
+
+One functional boot run (PPSA21564 01.007, Apple M5 Pro, 24 GB, macOS 27.2; `NPS5_ASTRO_UPSCALING=metalfx720
+KYTY_METALFX=temporal KYTY_METALFX_FG=1`): both `MTL4FXTemporalScaler` (`1280x720 -> 2432x1368`, depth/motion) and
+`MTL4FXFrameInterpolator` (`3840x2160` output, `1280x720` motion/depth) engaged (`413 of 413` temporal evaluations,
+`413 of 413` interpolated flips, zero busy drops, zero stalls, p50 `24.132 ms` / `41.44 fps` game rate under `autocap`
+41.25 fps). One run: it shows the passes engage, not how the picture looks or how fast it is.
 
 A partial resolution patch is worse than none: changing one of two size sites left one pass at 720p against a 1080p
 depth buffer and the picture flickered.
