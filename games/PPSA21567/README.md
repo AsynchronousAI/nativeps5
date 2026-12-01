@@ -35,7 +35,7 @@ Game note for the EU package build of ASTRO BOT. No game data is here and none i
 | `scenery` rows of the Apes level and of the third Sky Garden file, the Apes `levelfix` row | re-derived (same keys, new `src=`) | those level files changed in 01.019; on 01.019 the same objects match (Apes: 1,058 removed by `reduced`; the Sky Garden file: 549 / 761 / 333 as in 01.007) and the level fix finds the same delay trigger (same object id, class, value 0.6 and trigger chain) |
 | recompiler patch point fast lighting | yes, re-found: 01.019 site `0x73b4522` in function `0x73b43d0` (ps5recomp `profiles/patches/PPSA21567.json`) | located by the byte signature AstroHybrid v1.2.33 publishes for 01.019 (credit below), asserted by the function's SHA-256 |
 | `patches.py` cuts (`mode`, `gi`), diagnostics tables, tier-1 seeds | no | guest-address keyed; in 01.019 the functions moved and most changed (re-find by instruction, then re-validate) |
-| `pipelines.kyplst` | rebuilt | the 01.007 list retargeted to the 01.019 executable (392 of 1239 shaders found there, 302 pipelines) merged with the 01.019 harvest |
+| `pipelines.kyplst` | rebuilt (v1.4.6) | 1,764 shaders, 2,019 permutations, 3,542 pipelines: the KytyPS5 upstream list for this title (credit below) converted to our build and Apple form with `kyrebind` (link + rebind), our 01.007 list carried to the 01.019 code, and our 01.019 harvests; rebound for the v1.4.6 codegen (fast-math deny list included). `pipelines.kyplst.ship` records the source, the USER decision and the codegen it was rebound for; `scripts/nps5lib/shiplist.py` fails the release when the list shrinks below 1,700 / 2,000 / 3,500 or the deny list changes without a rebind |
 | Metal key lists (`metal-*.tsv`, `fast-math-deny.txt`, key guards) | yes | keyed by shader hash and checked against the player's own dump at prepare time; a key that is not in 01.019 is simply not used |
 | `validated.tsv`, `lineage` rows of 01.007 | no | evidence of the other build |
 
@@ -48,6 +48,8 @@ Game note for the EU package build of ASTRO BOT. No game data is here and none i
 Credit: the 01.019 code sites (non-tiled lighting, dynamic resolution, cloth, Havok contact, Garlic pool and
 command-buffer sites) were located with the byte signatures published by AstroHybrid v1.2.33 (imnotsharingmyname,
 pcportastrobot). Only the facts (addresses, instruction bytes, intent) are used; no AstroHybrid code.
+
+Credit: the shader list starts from the KytyPS5 project's pipeline list for this title (KytyPS5/KytyPS5, `tools/PipelineLists/PPSA21567.kyplst`, recorded on 01.018 and shared by Jetsku). We converted it to our build's bindings and to the Apple device form with `kyrebind` and merged it with our own lists; the list holds hashes, keys and state words only, no game code (`pipelines.kyplst.verified`).
 
 AstroHybrid 01.019 sites in ps5recomp (`profiles/patches/PPSA21567.json`, `profiles/funcrepl/PPSA21567-physsub.json`),
 each asserted by its function's SHA-256:

@@ -1,0 +1,15 @@
+# Ship record of pipelines.kyplst: a list converted with kyrebind (scripts/nps5lib/kyrebind.py) is shipped only through its ship guard
+# (NPS5_LIST_REBIND_SHIP=1 + --codegen equal to the table's fingerprint) and only by USER decision. tests/test_shiplist.py checks this file.
+decision=USER 2026-12-01: release v1.4.6 with the larger list (upstream-derived rows converted by kyrebind may ship)
+source=KytyPS5 upstream tools/PipelineLists/PPSA21567.kyplst (01.018 recording, Jetsku, commit 1dcc839f), linked and rebound
+source=our 01.007 list carried to 01.019 and our 01.019 harvests (rig list, booster_construction), merged as list-A4
+note=list-A4 sha256 42b7ea4f3cf271cf3d27307d881e91ccfa697f2d689bfb53be1accf1c005bee0
+rebind=list-A4 rebound with the table of the v1.4.6 candidate program cache (cold prepare, box 3 M5): 3542 already ours, 12 converted and merged, 22 without a module dropped, 51 orphan permutations dropped
+list_sha256=9cc16a65986c082d0ddadff35469c82e893eb2f6e2ea0d95ffa9b307023d790e
+table_sha256=ce6adc493b8c8c182b510ca7b6b57f4b95fa0f65b091d4711d70dbad60c94f6b
+codegen_sha256=d4eb53ff15843d0556f7346a59a4283fa0db6a23926dd7af13eabe6bab3dac54
+kyty=af0238b146ae4fe7ee1793a379fefda034daaa04
+kyty_fp=fp-549e3f88
+deny_set_sha256=1aafc202673ade8aa389a0733a5c3d595d98bf7f2acc9d5a166e26f4e54b39ec
+counts=shaders 1764, permutations 2019, pipelines 3542
+date=2026-12-01

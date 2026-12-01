@@ -80,7 +80,7 @@ PROFILE_FILES = {"README.md", "game.tsv", "patches.py", "bench.tsv", "validated.
                  "pipelines.kyplst", "pipelines.kyplst.verified", "pipelines.contrib.tsv", "scenes.tsv", "smoke.tsv",
                  "metal-shaders.tsv", "metal-shaders.tsv.verified", "metal-gfx-pairs.tsv", "metal-gfx-pairs.tsv.verified", "fast-math-deny.txt",
                  "metal-guests.tsv", "metal-digests.tsv", "override-guard.baseline", "promotions.tsv",
-                 "keyguard-account.tsv", "keyguard.record", "metal-expected.tsv"}
+                 "keyguard-account.tsv", "keyguard.record", "metal-expected.tsv", "pipelines.kyplst.ship"}
 # keyguard (scripts/nps5lib/keyguard.py): games/<id>/keyguard.record is the release gate's PASS "every shipped Metal row is reachable by the key
 # this stack produces", bound to the Kyty commit of components.lock, kosmickrisp/EXPECTED_TREE and the sha256 of the lists. A tree whose
 # record names another Kyty, KosmicKrisp tree or list is refused (the 2026-11-27 lesson: a code-generation change silently de-keyed 116 rows);
@@ -90,6 +90,19 @@ KEYGUARD_PINS = ("components.lock", "kosmickrisp/EXPECTED_TREE")
 KEYGUARD_ACCOUNT_RE = re.compile(rb"^(?:gfx\t[0-9a-f]{16}/[0-9a-f]{16}|cs\t[0-9a-f]{16})\t(?:\*|g\d{1,3}(?:@os\d{1,3})?)\t(?:moved|nopipe|noprog)\t[^\t;{}]{16,240}$")
 KEYGUARD_RECORD_RE = re.compile(rb"^(?:result=(?:PASS|FAIL)|(?:kyty|kk_tree)=[0-9a-f]{40}|(?:kyty_codegen|[a-z_]+_sha256)=[0-9a-f]{0,64}|rows=[A-Za-z+:0-9 ]{0,200}"
                                 rb"|date=\d{4}-\d\d-\d\d|(?:note|carried)=[^;{}]{0,200})$")
+
+
+# games/<id>/pipelines.kyplst.ship (shiplist, v1.4.6): the ship record of a list converted with kyrebind; prose comments and key=value lines
+# of hashes, counts and short words only (scripts/nps5lib/shiplist.py checks the content against the list).
+SHIP_RECORD_RE = re.compile(rb"^(?:#[^;{}\0]{0,200}|(?:decision|source|rebind|note)=[^;{}\t]{1,240}|(?:list|table|codegen|deny_set)_sha256=[0-9a-f]{64}"
+                            rb"|kyty=[0-9a-f]{40}|kyty_fp=fp-[0-9a-f]{8}|counts=shaders \d+, permutations \d+, pipelines \d+|date=\d{4}-\d\d-\d\d)$")
+
+
+def check_ship_record(data):
+    """-> reasons a games/<id>/pipelines.kyplst.ship is refused: a short text of comments and the allowed key=value lines."""
+    if b"\0" in data or len(data) > 4096 or not data.startswith(b"#"):
+        return ["a ship record is a short text file starting with a comment"]
+    return ["line %d is not a ship record line" % n for n, l in enumerate(data.split(b"\n"), 1) if l and not SHIP_RECORD_RE.match(l)][:3]
 
 
 def check_keyguard_text(name, data):
@@ -683,6 +696,10 @@ class Check:
             return
         if profile and profile.group(2) in ("keyguard-account.tsv", "keyguard.record"):
             for why in check_keyguard_text(profile.group(2), data):
+                F(f": {why}")
+            return
+        if profile and profile.group(2) == "pipelines.kyplst.ship":
+            for why in check_ship_record(data):
                 F(f": {why}")
             return
         if profile and profile.group(2) == "metal-guests.tsv":

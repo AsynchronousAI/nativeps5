@@ -50,7 +50,9 @@ The folder holds:
   from committed component sources; a red result leaves the rows as they were. `game.py check` reads the rows. It
   holds no game data; commit it with the pull request that changes it.
 - **`pipelines.kyplst`** (optional) and **`pipelines.kyplst.verified`**: the pipeline list and the record of its
-  no-game-code proof. See below.
+  no-game-code proof. See below. **`pipelines.kyplst.ship`** (optional): the ship record of a list converted with
+  `scripts/nps5lib/kyrebind.py` (source and credit, USER decision, list sha256, the codegen it was rebound for, counts);
+  `scripts/nps5lib/shiplist.py check` holds the listed titles to it.
 - **`contrib/<date>-<hash>.kyplst`** and its **`.verified`** (optional, short-lived): lists shared by players with
   `nps5 cache share`, waiting to be folded into `pipelines.kyplst`; **`pipelines.contrib.tsv`**: one provenance row
   per folded contribution. See "Share your list".

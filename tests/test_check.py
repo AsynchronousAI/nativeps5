@@ -185,6 +185,22 @@ def sidecar(data, result=C.KYPLST_OK_LINE):
 
 
 @unittest.skipUnless(HAVE_ZSTD, "needs Python 3.14 or the zstd tool")
+class TestShipRecord(Base):
+    """pipelines.kyplst.ship (shiplist, v1.4.6): the kyrebind ship record is a short text of the allowed lines only."""
+    GOOD = (b"# ship record\ndecision=USER test\nsource=KytyPS5 upstream list\nlist_sha256=" + b"a" * 64 + b"\ncodegen_sha256=" + b"b" * 64 +
+            b"\nkyty=" + b"c" * 40 + b"\nkyty_fp=fp-0123abcd\ndeny_set_sha256=" + b"d" * 64 + b"\ncounts=shaders 1, permutations 2, pipelines 3\ndate=2026-12-01\n")
+
+    def test_good_record(self):
+        self.assertEqual(C.check_ship_record(self.GOOD), [])
+        self.clean({"games/PPSA00000/pipelines.kyplst.ship": self.GOOD})
+
+    def test_refused_lines(self):
+        for bad in (b"layout(location=0) out vec4 c;", b"list_sha256=xyz", b"kyty_fp=fp-1", b"foo=bar", b"source=" + b"x" * 300):
+            self.assertTrue(C.check_ship_record(self.GOOD + bad + b"\n"), bad)
+        self.assertTrue(C.check_ship_record(b"decision=x\n"))          # must start with a comment
+        self.assertTrue(C.check_ship_record(self.GOOD + b"\0"))
+
+
 class TestPipelineList(Base):
     P = "games/PPSA00000/pipelines.kyplst"
 
