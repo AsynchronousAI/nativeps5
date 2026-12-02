@@ -1202,9 +1202,15 @@ def cmd_prepare(ctx, o, runner):
         return _cmd_prepare(ctx, o, runner)
     tee, old = _Tee(sys.stdout), sys.stdout
     sys.stdout = tee
+    rc = 1
     try:
-        return _cmd_prepare(ctx, o, runner)
+        rc = _cmd_prepare(ctx, o, runner)
+        return rc
+    except CacheError as e:
+        rc = e.code or 1
+        raise
     finally:
+        _note_prepare_failure(ctx, rc)
         sys.stdout = old
         rd = os.path.join(ctx.scratch, "runs", ctx.tid, "cache-prepare")
         try:
@@ -1213,6 +1219,24 @@ def cmd_prepare(ctx, o, runner):
                     f.write("".join(tee.parts))
         except OSError as e:
             print("prepare: warning: %s not written (%s)" % (PREPARE_LOG, e), flush=True)
+
+
+def _note_prepare_failure(ctx, rc):
+    """Count a failed attempt at the resume record's stage (prepstate.note_failure): after the first attempt and two resumes failed at
+    the same stage, the next prepare starts clean instead of resuming the same failure forever. Stops (Ctrl+C, SIGTERM) do not count."""
+    if not prepstate.enabled(ctx.environ) or not os.path.isdir(ctx.dir):
+        return
+    if rc:
+        try:      # the pass's own exit code: nps5 returns 1 for a pass that Kyty ended with 143 (window closed / SIGTERM) = a stop
+            rc = int((read_kv(os.path.join(ctx.dir, "prepared.tsv")) or {}).get("rc") or rc)
+        except ValueError:
+            pass
+    new = prepstate.note_failure(prepstate.read(ctx.dir), rc)
+    if new:
+        try:
+            prepstate.write(ctx.dir, new)
+        except (OSError, ValueError) as e:
+            print("prepare: warning: resume record not updated (%s)" % e, flush=True)
 
 
 def _cmd_prepare(ctx, o, runner):

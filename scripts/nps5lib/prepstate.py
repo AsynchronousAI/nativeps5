@@ -99,6 +99,19 @@ def read(d):
     return kv
 
 
+MAX_FAILS = 3          # the interrupted attempt + 2 failed resumes at the same stage: the next prepare starts clean
+STOP_RCS = (130, 143, -2, -15)   # a stop (Ctrl+C, SIGTERM) is not a failure: stopping and continuing stays free
+
+
+def note_failure(state, rc):
+    """A prepare attempt ended with rc at state["stage"]. -> the state to write (fail_stage / fail_n count the failures at one stage;
+    a new stage restarts the count), or None when nothing changes (rc 0, a stop, no resumable state)."""
+    if not state or rc == 0 or rc in STOP_RCS or state.get("stage") not in RESUMABLE:
+        return None
+    n = int(state.get("fail_n", "0") or 0) + 1 if state.get("fail_stage") == state["stage"] else 1
+    return dict(state, fail_stage=state["stage"], fail_n=str(n))
+
+
 def resume_point(state, list_sha, fp):
     """-> (stage to resume from or None, reason). None = start clean."""
     if state is None:
@@ -109,6 +122,9 @@ def resume_point(state, list_sha, fp):
         return None, "the pipeline list changed since the interrupted prepare"
     if state.get("fp") != fp:
         return None, "the codegen stack or the prepare settings changed since the interrupted prepare (fingerprint %s -> %s)" % (state.get("fp"), fp)
+    if state.get("fail_stage") == state["stage"] and int(state.get("fail_n", "0") or 0) >= MAX_FAILS:
+        return None, "%s attempts failed at stage %s (the first and %d resumes); a repeatable failure is not resumed again" % (
+            state["fail_n"], state["stage"], MAX_FAILS - 1)
     return state["stage"], "stage %s" % state["stage"]
 
 

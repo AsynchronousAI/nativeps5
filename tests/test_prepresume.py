@@ -200,6 +200,46 @@ class T(unittest.TestCase):
         self.assertEqual(rc, 0, out)
         self.assertEqual(sum(v for k, v in s2.work.items() if k.startswith(("translate", "srclib")) and "kx" not in k), N)   # pass 2's own translations only
 
+    def test_a_repeatable_failure_is_resumed_twice_then_started_clean(self):
+        """review (v1.4.6): a pass that fails the same way every time must not be resumed forever. The first attempt and two resumes
+        fail at stage pass1 -> the next prepare starts clean; stops (143) never count."""
+        c = self.ctx()
+        def failing(sim):
+            real = sim.replay
+            def f(cmd):
+                real(cmd); return 134          # a crash, every time
+            sim.replay = f; return sim
+        outs = []
+        for _ in range(3):
+            rc, out, _ = self.prepare(failing(Sim(c.dir, self.rd())), "--no-warm"); outs.append(out)
+            self.assertEqual(rc, 1, out)
+        self.assertNotIn("is continued", outs[0]); self.assertIn("is continued", outs[1]); self.assertIn("is continued", outs[2])
+        rc, out, _ = self.prepare(Sim(c.dir, self.rd()), "--no-warm")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("not resuming the earlier prepare: 3 attempts failed at stage pass1", out)
+        self.assertNotIn("is continued", out)
+
+    def test_stops_are_not_failures(self):
+        c = self.ctx()
+        for _ in range(4):
+            sim = Sim(c.dir, self.rd()); real = sim.replay
+            sim.replay = lambda cmd, real=real: (real(cmd), 143)[1]
+            self.prepare(sim, "--no-warm")
+        st = prepstate.read(c.dir)
+        self.assertNotIn("fail_n", st)
+        rc, out, _ = self.prepare(Sim(c.dir, self.rd()), "--no-warm")
+        self.assertEqual(rc, 0, out); self.assertIn("is continued", out)
+
+    def test_note_failure_counts_per_stage(self):
+        st = {"stage": "pass1"}
+        a = prepstate.note_failure(st, 1); self.assertEqual((a["fail_stage"], a["fail_n"]), ("pass1", "1"))
+        b = prepstate.note_failure(a, 1); self.assertEqual(b["fail_n"], "2")
+        c = prepstate.note_failure(dict(b, stage="pass2"), 1); self.assertEqual((c["fail_stage"], c["fail_n"]), ("pass2", "1"))
+        self.assertIsNone(prepstate.note_failure(b, 0)); self.assertIsNone(prepstate.note_failure(b, 143))
+        self.assertIsNone(prepstate.note_failure({"stage": "done"}, 1))
+        self.assertEqual(prepstate.resume_point(dict(b, fail_n="3", list="l", fp="f"), "l", "f")[0], None)
+        self.assertEqual(prepstate.resume_point(dict(b, list="l", fp="f"), "l", "f")[0], "pass1")
+
     # ---- the card: a resumed pass names how far the stopped one got; the force word rebuilds what the archive flush may have lost
     def test_resumed_pass_carries_the_card_note_and_the_force_word(self):
         c = self.ctx()
