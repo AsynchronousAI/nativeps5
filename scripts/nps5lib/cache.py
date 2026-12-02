@@ -565,7 +565,9 @@ def check_row(scene, rc, res):
 
 # ---------------------------------------------------------------- subcommands
 def _call(cmd, ctx, runner):
-    return runner(cmd, env=dict(ctx.environ, NPS5_RUN_REASON=ctx.environ.get("NPS5_RUN_REASON") or "nps5 cache (%s)" % cmd[cmd.index("--tag") + 1]))
+    rc = runner(cmd, env=dict(ctx.environ, NPS5_RUN_REASON=ctx.environ.get("NPS5_RUN_REASON") or "nps5 cache (%s)" % cmd[cmd.index("--tag") + 1]))
+    ctx.last_pass = (cmd[cmd.index("--tag") + 1], rc)       # what the last pass of this command ended with (prepresume: stop or failure)
+    return rc
 
 
 def cmd_record(ctx, o, runner):
@@ -1203,11 +1205,15 @@ def cmd_prepare(ctx, o, runner):
     tee, old = _Tee(sys.stdout), sys.stdout
     sys.stdout = tee
     rc = 1
+    ctx.last_pass = None
     try:
         rc = _cmd_prepare(ctx, o, runner)
         return rc
     except CacheError as e:
         rc = e.code or 1
+        raise
+    except KeyboardInterrupt:
+        rc = 130          # Ctrl+C: a stop, never a failure (stopping and continuing is free)
         raise
     finally:
         _note_prepare_failure(ctx, rc)
@@ -1226,17 +1232,31 @@ def _note_prepare_failure(ctx, rc):
     the same stage, the next prepare starts clean instead of resuming the same failure forever. Stops (Ctrl+C, SIGTERM) do not count."""
     if not prepstate.enabled(ctx.environ) or not os.path.isdir(ctx.dir):
         return
-    if rc:
-        try:      # the pass's own exit code: nps5 returns 1 for a pass that Kyty ended with 143 (window closed / SIGTERM) = a stop
-            rc = int((read_kv(os.path.join(ctx.dir, "prepared.tsv")) or {}).get("rc") or rc)
-        except ValueError:
-            pass
+    if rc and rc not in prepstate.STOP_RCS and _last_pass_was_stopped(ctx):
+        rc = 143
     new = prepstate.note_failure(prepstate.read(ctx.dir), rc)
     if new:
         try:
             prepstate.write(ctx.dir, new)
         except (OSError, ValueError) as e:
             print("prepare: warning: resume record not updated (%s)" % e, flush=True)
+
+
+def _last_pass_was_stopped(ctx):
+    """True when the pass this prepare ran last was STOPPED, not failed: its own exit code is a stop (130 / 143, or a death by SIGINT /
+    SIGTERM), or its run.json says INTERRUPTED (the runner itself was stopped) or names such an rc. Only the run.json of a pass THIS
+    prepare started counts (ctx.last_pass); prepared.tsv may be an earlier attempt's."""
+    last = getattr(ctx, "last_pass", None)
+    if not last:
+        return False
+    if last[1] in prepstate.STOP_RCS:
+        return True
+    try:
+        with open(os.path.join(ctx.scratch, "runs", ctx.tid, last[0], "run.json")) as f:
+            rj = json.load(f)
+    except (OSError, ValueError):
+        return False
+    return rj.get("verdict") == "INTERRUPTED" or rj.get("rc") in prepstate.STOP_RCS
 
 
 def _cmd_prepare(ctx, o, runner):

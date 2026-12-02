@@ -1321,6 +1321,14 @@ def run_interruptible(fn):
             signal.signal(signal.SIGTERM, old)
 
 
+def exit_code(rc):
+    """nps5 run's exit code for a title that ended with rc: a death by signal N (Popen rc -N) is 128+N like a shell, so a caller can
+    tell a stop (SIGINT 130, SIGTERM 143) from a failure; 0 never stands for a failed run."""
+    if rc > 0:
+        return rc
+    return 128 - rc if rc < 0 else 1
+
+
 def kk_icd_problem(icd):
     """VK_DRIVER_FILES may name several manifests (os.pathsep): fine when ANY of them is a usable KosmicKrisp ICD. -> None or why not."""
     entries = [e for e in (icd or "").split(os.pathsep) if e]
@@ -1460,7 +1468,7 @@ def execute(plan, opts, environ, queue_factory=Queue, popen=subprocess.Popen, ha
         note = refresh_metal_after_run(plan, environ)
         if note: print("nps5 run: " + note)
         if rj["verdict"] in ("EARLY_BLACK", "EARLY_STALL", "ENDED_EARLY"): return 1
-        return 0 if rc in (0, 124) and rj["verdict"] in ("DONE_FIXED", "DONE_UNTIL", "TIMEOUT") else (rc if rc > 0 else 1)
+        return 0 if rc in (0, 124) and rj["verdict"] in ("DONE_FIXED", "DONE_UNTIL", "TIMEOUT") else exit_code(rc)
     except BaseException as e:
         if rj is not None and rj.get("verdict") == "RUNNING":       # never leave a run.json that says a dead run is going
             rj["verdict"] = "INTERRUPTED" if isinstance(e, (KeyboardInterrupt, SystemExit)) else "ERROR"

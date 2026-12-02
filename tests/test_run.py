@@ -729,6 +729,12 @@ class MissingHostLibs(unittest.TestCase):
             run.preflight = saved
 
 
+class ExitCode(unittest.TestCase):
+    def test_signal_death_is_128_plus_the_signal(self):
+        self.assertEqual(run.exit_code(-15), 143); self.assertEqual(run.exit_code(-2), 130); self.assertEqual(run.exit_code(-11), 139)
+        self.assertEqual(run.exit_code(3), 3); self.assertEqual(run.exit_code(0), 1)
+
+
 class KkIcd(unittest.TestCase):
     """v1.4.6 launcher gap: a KK dir with only the dylib (no share/vulkan/icd.d json) must be refused before launch, with a clear reason."""
 

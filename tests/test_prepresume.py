@@ -4,7 +4,7 @@ cache.cmd_prepare). Synthetic data only: a simulated Kyty + KosmicKrisp (Sim) pl
 in the cache dir, and counts each unit of work (program translation, library compiled from source, pipeline compiled, metallib built).
 The prepare is killed before every single unit in turn; the resumed prepare must then do exactly the work an uninterrupted prepare
 does (nothing twice). A list / fingerprint change or a torn / edited record restarts clean. No title, no GPU."""
-import collections, io, os, shutil, subprocess, sys, tempfile, threading, time, unittest, warnings
+import json, collections, io, os, shutil, subprocess, sys, tempfile, threading, time, unittest, warnings
 warnings.simplefilter("ignore", ResourceWarning)
 from contextlib import redirect_stdout, redirect_stderr
 sys.dont_write_bytecode = True
@@ -229,6 +229,43 @@ class T(unittest.TestCase):
         self.assertNotIn("fail_n", st)
         rc, out, _ = self.prepare(Sim(c.dir, self.rd()), "--no-warm")
         self.assertEqual(rc, 0, out); self.assertIn("is continued", out)
+
+    def test_ctrl_c_is_a_stop_never_a_failure(self):
+        """review round 2: Ctrl+C reaches the prepare as KeyboardInterrupt (no prepared.tsv, rc 1 before the fix); three of them at one
+        stage must not count as failures, so the fourth prepare still continues."""
+        c = self.ctx()
+        for _ in range(3):
+            sim = Sim(c.dir, self.rd()); real = sim.replay
+            def interrupted(cmd, real=real):
+                real(cmd); raise KeyboardInterrupt
+            sim.replay = interrupted
+            with self.assertRaises(KeyboardInterrupt):
+                with redirect_stdout(io.StringIO()):
+                    cache.main(["prepare", TID, "--no-warm"], dict(self.env), sim)
+        self.assertNotIn("fail_n", prepstate.read(c.dir) or {})
+        rc, out, _ = self.prepare(Sim(c.dir, self.rd()), "--no-warm")
+        self.assertEqual(rc, 0, out); self.assertIn("is continued", out)
+
+    def test_a_pass_whose_run_json_says_interrupted_is_a_stop(self):
+        """nps5 run returns 1 when the runner itself was stopped; its run.json verdict INTERRUPTED marks the stop."""
+        c = self.ctx()
+        for _ in range(3):
+            sim = Sim(c.dir, self.rd()); real = sim.replay
+            def stopped(cmd, real=real, rd=self.rd()):
+                real(cmd); os.makedirs(rd, exist_ok=True)
+                with open(os.path.join(rd, "run.json"), "w") as f: json.dump({"verdict": "INTERRUPTED", "rc": None}, f)
+                return 1
+            sim.replay = stopped
+            self.prepare(sim, "--no-warm")
+        self.assertNotIn("fail_n", prepstate.read(c.dir) or {})
+        # the same rc 1 with a CRASH verdict is a failure
+        sim = Sim(c.dir, self.rd()); real = sim.replay
+        def crashed(cmd, real=real, rd=self.rd()):
+            real(cmd)
+            with open(os.path.join(rd, "run.json"), "w") as f: json.dump({"verdict": "CRASH", "rc": -11}, f)
+            return 1
+        sim.replay = crashed; self.prepare(sim, "--no-warm")
+        self.assertEqual(prepstate.read(c.dir).get("fail_n"), "1")
 
     def test_note_failure_counts_per_stage(self):
         st = {"stage": "pass1"}
