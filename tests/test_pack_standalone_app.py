@@ -17,7 +17,8 @@ class AbsolutePath(unittest.TestCase):
     def test_values(self):
         cases = {"": "", "1": "", "${CONTENTS}/x": "", "${SUPPORT}/a:${SUPPORT}/b": "", "/usr/lib": "", "/System/Library/X": "",
                  "/srv/a/b": "/srv/a/b", "/srv/games/x": "/srv/games/x", "${SUPPORT}/a:/srv/b": "/srv/b",
-                 "https://example.org/x": "", "/opt/local/lib": "/opt/local/lib"}
+                 "https://example.org/x": "", "/opt/local/lib": "/opt/local/lib",
+                 "/var/folders/ab/cd/T/x": "/var/folders/ab/cd/T/x", "/private/var/folders/ab/T/x": "/private/var/folders/ab/T/x"}
         for value, want in cases.items():
             self.assertEqual(P.absolute_path(value), want, value)
 
@@ -87,6 +88,31 @@ class Rewrite(unittest.TestCase):
         # a resource variable whose file is gone keeps its absolute path, so the check fails
         with self.assertRaises(SystemExit):
             P.rewrite_env(self.env(KYTY_PIPELINE_LIST="/srv/user/missing.kyplst"))
+
+    def test_seed_folder_is_keyed_on_the_kyty_fingerprint(self):
+        out, caches, _ = P.rewrite_env(self.env(), "0123456789ab")
+        self.assertEqual(out["KYTY_PROGRAM_CACHE_PATH"], "${SUPPORT}/kyty-cache/0123456789ab/PPSA00000.programs.bin")
+        self.assertEqual(out["KK_PIPELINE_ARCHIVE_DIR"], "${SUPPORT}/kyty-cache/0123456789ab/kk-archive")
+        self.assertEqual(sorted(n for _, n in caches), ["0123456789ab/PPSA00000.programs.bin", "0123456789ab/kk-archive"])
+        # another fingerprint (a Kyty update with new codegen) is another folder: the old seed is not reused
+        other, _, _ = P.rewrite_env(self.env(), "ba9876543210")
+        self.assertNotEqual(out["KYTY_PROGRAM_CACHE_PATH"], other["KYTY_PROGRAM_CACHE_PATH"])
+
+    def test_fingerprint_follows_the_library_bytes(self):
+        a, b = os.path.join(self.tmp.name, "a.dylib"), os.path.join(self.tmp.name, "b.dylib")
+        for path, data in ((a, b"one"), (b, b"two")):
+            with open(path, "wb") as f:
+                f.write(data)
+        self.assertEqual(len(P.kyty_fingerprint(a)), 12)
+        self.assertEqual(P.kyty_fingerprint(a), P.kyty_fingerprint(a))
+        self.assertNotEqual(P.kyty_fingerprint(a), P.kyty_fingerprint(b))
+        self.assertEqual(P.kyty_fingerprint(""), "")
+        self.assertEqual(P.kyty_fingerprint(os.path.join(self.tmp.name, "missing")), "")
+
+    def test_cache_folders_are_created_at_launch(self):
+        out, _, _ = P.rewrite_env(self.env(), "0123456789ab")
+        lines = P.launch_env_text(out).splitlines()
+        self.assertIn("NPS5_MKDIR=${SUPPORT}/kyty-cache/0123456789ab/kk-archive", lines)
 
     def test_launch_env_text_is_sorted_and_commented(self):
         text = P.launch_env_text({"B": "2", "A": "1"})
