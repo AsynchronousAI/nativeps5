@@ -267,6 +267,33 @@ class T(unittest.TestCase):
         sim.replay = crashed; self.prepare(sim, "--no-warm")
         self.assertEqual(prepstate.read(c.dir).get("fail_n"), "1")
 
+    def _one_pass_run_json(self, verdict, rc, ret):
+        sim = Sim(self.ctx().dir, self.rd()); real = sim.replay
+        def f(cmd, real=real, rd=self.rd()):
+            real(cmd); os.makedirs(rd, exist_ok=True)
+            with open(os.path.join(rd, "run.json"), "w") as fh: json.dump({"verdict": verdict, "rc": rc}, fh)
+            return ret
+        sim.replay = f; self.prepare(sim, "--no-warm")
+
+    def test_watcher_verdicts_are_failures_whatever_the_rc(self):
+        """review round 3: the watcher ends a hung title with SIGTERM (rc -15): EARLY_STALL and TIMEOUT count as failures."""
+        c = self.ctx()
+        self._one_pass_run_json("EARLY_STALL", -15, 1)
+        self.assertEqual(prepstate.read(c.dir).get("fail_n"), "1")
+        self._one_pass_run_json("TIMEOUT", -15, 143)
+        self.assertEqual(prepstate.read(c.dir).get("fail_n"), "2")
+
+    def test_an_old_interrupted_run_json_does_not_mask_a_refused_pass(self):
+        """A pass refused before it ran (rc 2, e.g. no ICD manifest) writes no run.json: an earlier INTERRUPTED one must not count."""
+        c = self.ctx()
+        self._one_pass_run_json("INTERRUPTED", None, 1)
+        self.assertNotIn("fail_n", prepstate.read(c.dir) or {})
+        old = os.path.join(self.rd(), "run.json"); os.utime(old, (time.time() - 3600, time.time() - 3600))
+        sim = Sim(c.dir, self.rd())
+        sim.replay = lambda cmd: 2
+        self.prepare(sim, "--no-warm")
+        self.assertEqual(prepstate.read(c.dir).get("fail_n"), "1")
+
     def test_note_failure_counts_per_stage(self):
         st = {"stage": "pass1"}
         a = prepstate.note_failure(st, 1); self.assertEqual((a["fail_stage"], a["fail_n"]), ("pass1", "1"))

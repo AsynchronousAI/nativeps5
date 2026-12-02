@@ -565,8 +565,9 @@ def check_row(scene, rc, res):
 
 # ---------------------------------------------------------------- subcommands
 def _call(cmd, ctx, runner):
+    t0 = time.time()
     rc = runner(cmd, env=dict(ctx.environ, NPS5_RUN_REASON=ctx.environ.get("NPS5_RUN_REASON") or "nps5 cache (%s)" % cmd[cmd.index("--tag") + 1]))
-    ctx.last_pass = (cmd[cmd.index("--tag") + 1], rc)       # what the last pass of this command ended with (prepresume: stop or failure)
+    ctx.last_pass = (cmd[cmd.index("--tag") + 1], rc, t0)   # what the last pass of this command ended with (prepresume: stop or failure)
     return rc
 
 
@@ -1243,20 +1244,23 @@ def _note_prepare_failure(ctx, rc):
 
 
 def _last_pass_was_stopped(ctx):
-    """True when the pass this prepare ran last was STOPPED, not failed: its own exit code is a stop (130 / 143, or a death by SIGINT /
-    SIGTERM), or its run.json says INTERRUPTED (the runner itself was stopped) or names such an rc. Only the run.json of a pass THIS
-    prepare started counts (ctx.last_pass); prepared.tsv may be an earlier attempt's."""
+    """True when the pass this prepare ran last was STOPPED, not failed. Its run.json (written by THIS pass: mtime >= the pass start)
+    decides when there is one: only the verdict INTERRUPTED (the runner itself was stopped) is a stop. A watcher verdict (EARLY_STALL,
+    EARLY_BLACK, TIMEOUT, ENDED_EARLY, LOADED_MISMATCH, DUMP_MODIFIED) or CRASH is a failure whatever its rc (the watcher ends a hung
+    title with SIGTERM, so rc -15 says nothing). Without a fresh run.json (a runner that writes none, a pass refused before it ran) the
+    pass's own exit code decides: 130 / 143 (SIGINT / SIGTERM) is a stop. prepared.tsv is never read (it may be an earlier attempt's)."""
     last = getattr(ctx, "last_pass", None)
     if not last:
         return False
-    if last[1] in prepstate.STOP_RCS:
-        return True
+    tag, rc, t0 = last
+    p = os.path.join(ctx.scratch, "runs", ctx.tid, tag, "run.json")
     try:
-        with open(os.path.join(ctx.scratch, "runs", ctx.tid, last[0], "run.json")) as f:
-            rj = json.load(f)
+        if os.path.getmtime(p) >= t0 - 1:
+            with open(p) as f:
+                return json.load(f).get("verdict") == "INTERRUPTED"
     except (OSError, ValueError):
-        return False
-    return rj.get("verdict") == "INTERRUPTED" or rj.get("rc") in prepstate.STOP_RCS
+        pass
+    return rc in prepstate.STOP_RCS
 
 
 def _cmd_prepare(ctx, o, runner):
