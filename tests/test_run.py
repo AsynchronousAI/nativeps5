@@ -758,6 +758,14 @@ class KkIcd(unittest.TestCase):
         self.assertIn("not a Vulkan ICD json", run.kk_icd_problem(self.icd))
         self.assertIn("does not exist", run.kk_icd_problem(""))
 
+    def test_several_manifests_pass_when_any_is_usable(self):
+        self.manifest(self.lib)
+        gone = os.path.join(self.d, "gone.json")
+        self.assertIsNone(run.kk_icd_problem(gone + os.pathsep + self.icd))
+        self.assertIsNone(run.kk_icd_problem(self.icd + os.pathsep))
+        why = run.kk_icd_problem(gone + os.pathsep + os.path.join(self.d, "gone2.json"))
+        self.assertIn("gone.json", why); self.assertIn("gone2.json", why)
+
     def test_execute_refuses_before_launch(self):
         T.setUp(self); self.app0 = os.path.join(self.d, "app0"); os.makedirs(self.app0)
         host = os.path.join(self.d, "host"); os.makedirs(host); open(os.path.join(host, "libnps5_gpu.dylib"), "w").write("x")   # a flat host dir

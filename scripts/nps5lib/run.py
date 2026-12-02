@@ -1322,6 +1322,15 @@ def run_interruptible(fn):
 
 
 def kk_icd_problem(icd):
+    """VK_DRIVER_FILES may name several manifests (os.pathsep): fine when ANY of them is a usable KosmicKrisp ICD. -> None or why not."""
+    entries = [e for e in (icd or "").split(os.pathsep) if e]
+    if len(entries) > 1:
+        whys = [_one_icd_problem(e) for e in entries]
+        return None if any(w is None for w in whys) else "; ".join(whys)
+    return _one_icd_problem(entries[0] if entries else "")
+
+
+def _one_icd_problem(icd):
     """-> None when `icd` (VK_DRIVER_FILES) is a KosmicKrisp ICD manifest whose driver library exists, else the reason. A KK folder
     with only the dylib copied in (no share/vulkan/icd.d json) makes the Vulkan loader fall back to MoltenVK / no driver, and the
     title dies at start with "Vulkan Portability lacks VK_KHR_surface"; that must be a clear refusal instead (v1.4.6 launcher gap)."""
