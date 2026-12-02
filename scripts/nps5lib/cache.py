@@ -1257,10 +1257,29 @@ def _last_pass_was_stopped(ctx):
     try:
         if os.path.getmtime(p) >= t0 - 1:
             with open(p) as f:
-                return json.load(f).get("verdict") == "INTERRUPTED"
+                rj = json.load(f)
+            return pass_stopped(rj.get("verdict"), rj.get("rc"))
     except (OSError, ValueError):
         pass
     return rc in prepstate.STOP_RCS
+
+
+def pass_stopped(verdict, rc):
+    """A prepare pass's run.json -> True for a STOP (never counted as a failed attempt):
+      INTERRUPTED                                   the runner itself was stopped (Ctrl+C, SIGTERM to nps5)
+      CRASH with rc -15 / 143 / -2 / 130            the title ended by SIGTERM / SIGINT from outside (the user, the OS); the watcher
+                                                    never gives CRASH (it gives its own verdicts)
+      DONE_FIXED / DONE_UNTIL with rc 0             the title exited by itself: the window was closed (\"the library asked to exit
+                                                    (code 0)\") -- a stop or a success, never a failure
+    Everything else is a failure: every watcher verdict (EARLY_*, TIMEOUT, ENDED_EARLY, LOADED_MISMATCH, DUMP_MODIFIED), CRASH with any
+    other rc (139 / -11 ...), FAIL_RC*, and DONE_FIXED at the time cap (rc 124: the pass did not finish in time)."""
+    if verdict == "INTERRUPTED":
+        return True
+    if verdict == "CRASH":
+        return rc in prepstate.STOP_RCS
+    if verdict in ("DONE_FIXED", "DONE_UNTIL"):
+        return rc == 0
+    return False
 
 
 def _cmd_prepare(ctx, o, runner):

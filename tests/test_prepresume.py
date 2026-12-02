@@ -294,6 +294,46 @@ class T(unittest.TestCase):
         self.prepare(sim, "--no-warm")
         self.assertEqual(prepstate.read(c.dir).get("fail_n"), "1")
 
+    def test_pass_stopped_table(self):
+        """review round 4: an external SIGTERM/SIGINT (CRASH with a stop rc, no watcher verdict) and a window close (DONE_FIXED rc 0)
+        are stops; a real crash, the time cap and every watcher verdict are failures."""
+        stop = [("INTERRUPTED", None), ("INTERRUPTED", 1), ("CRASH", -15), ("CRASH", 143), ("CRASH", -2), ("CRASH", 130),
+                ("DONE_FIXED", 0), ("DONE_UNTIL", 0)]
+        fail = [("CRASH", 139), ("CRASH", -11), ("CRASH", -6), ("DONE_FIXED", 124), ("FAIL_RC1", 1), ("EARLY_STALL", -15),
+                ("EARLY_BLACK", -15), ("TIMEOUT", -15), ("TIMEOUT", 124), ("ENDED_EARLY", 0), ("LOADED_MISMATCH", 0), ("DUMP_MODIFIED", 0),
+                ("ERROR", 1), (None, None)]
+        for v, rc in stop:
+            self.assertTrue(cache.pass_stopped(v, rc), (v, rc))
+        for v, rc in fail:
+            self.assertFalse(cache.pass_stopped(v, rc), (v, rc))
+
+    def test_external_sigterm_stops_never_reset_the_prepare(self):
+        c = self.ctx()
+        for _ in range(3):
+            self._one_pass_run_json("CRASH", -15, 143)
+        self.assertNotIn("fail_n", prepstate.read(c.dir) or {})
+        self._one_pass_run_json("CRASH", -11, 139)
+        self.assertEqual(prepstate.read(c.dir).get("fail_n"), "1")
+
+    def test_a_window_close_is_not_a_failure(self):
+        """The USER's window close ended cleanly in the 2026-12-01 playtests (\"the library asked to exit (code 0)\", DONE_FIXED, rc 0).
+        A prepare pass that ends that way and still leaves the prepare unfinished is a stop."""
+        c = self.ctx()
+        sim = Sim(c.dir, self.rd())
+        real = sim.replay
+        def closed(cmd, real=real, rd=self.rd()):
+            os.makedirs(rd, exist_ok=True)       # closed before the replay did anything: Kyty exits 0, nothing was built
+            with open(os.path.join(rd, "run.json"), "w") as fh: json.dump({"verdict": "DONE_FIXED", "rc": 0}, fh)
+            return 0
+        sim.replay = closed
+        rc, out, _ = self.prepare(sim, "--no-warm")
+        # either the prepare goes on (rc 0: the pass "succeeded") or it ends unfinished: never a counted failure
+        self.assertNotIn("fail_n", prepstate.read(c.dir) or {}, out)
+        if rc:
+            self.assertNotIn("fail_n", prepstate.read(c.dir) or {}, out)
+        rc, out, _ = self.prepare(Sim(c.dir, self.rd()), "--no-warm")
+        self.assertEqual(rc, 0, out)
+
     def test_note_failure_counts_per_stage(self):
         st = {"stage": "pass1"}
         a = prepstate.note_failure(st, 1); self.assertEqual((a["fail_stage"], a["fail_n"]), ("pass1", "1"))
