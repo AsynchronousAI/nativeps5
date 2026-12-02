@@ -49,8 +49,8 @@ so the first prepare takes longer:
 
 | Mac | start state | prepare wall time |
 |---|---|---|
-| M5 Pro (box 3), v1.4.6 candidate, High Power | empty cache | 2,164 s (36 min); 4,048 graphics + 174 compute pipelines replayed |
-| M5 Pro (box 3), v1.4.6 candidate, High Power | a test machine's cache from the 01.019 bring-up (v1.4.5-era stack; not a released 01.019 install) | 2,150 s (36 min) |
+| M5 Pro (box 3), v1.4.6 release candidate, High Power | empty cache | 2,202 s (37 min); 4,048 graphics + 174 compute pipelines replayed, 0 failed |
+| M5 Pro (box 3), v1.4.6 release candidate, High Power | a test machine's cache from the 01.019 bring-up (v1.4.5-era stack; not a released 01.019 install) | 1,965 s (33 min) |
 | M4 Pro laptop, v1.4.6 pre-RC | 1,061 Metal libraries already in the store | 1,375 s (23 min); not a cold figure |
 
 A loading card with a progress bar is open the whole time. **Stopping is safe**: run the command again and it continues
@@ -66,7 +66,7 @@ scripts/nps5 run PPSA21567 --play
 Defaults on 01.019 (the same as 01.007): **MetalFX 720p** (the scene renders at 1280x720 and MetalFX spatial upscales
 it; menus and text stay sharp) and the **automatic render scale** (drops to 540p while frames take over 33 ms, back up
 when they are short). Turn them off with `--env NPS5_ASTRO_UPSCALING=off` or `--env NPS5_RENDER=720`. Measured on box 3
-in the first level (n=1 each, 95 s): 24.8 fps at 98 % game speed with MetalFX 720p, against 21.7 fps at 99 % at the game's 1080p. In Sky Garden the v1.4.6 candidate measured 21.6 fps at 98 % game speed after a cold install (M5 Pro, n=1).
+in the first level (n=1 each, 95 s): 24.8 fps at 98 % game speed with MetalFX 720p, against 21.7 fps at 99 % at the game's 1080p. In Sky Garden the v1.4.6 release candidate measured 19.0 fps p50 at 97 % game speed on the first visit right after a cold prepare (118 s run, M5 Pro, n=1), with 0 shaders compiled live.
 
 ### Keys
 
