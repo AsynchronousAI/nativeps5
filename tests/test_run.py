@@ -1006,8 +1006,9 @@ class ShippedGames(unittest.TestCase):
         self.assertIn("kyty-preset.env", presets)
         for f in presets:
             d = tempfile.mkdtemp()
+            self.addCleanup(shutil.rmtree, d, True)
             gd = os.path.join(d, "games", "PPSA00001"); os.makedirs(gd)
-            open(os.path.join(gd, "game.tsv"), "w").write(
+            with open(os.path.join(gd, "game.tsv"), "w") as fh: fh.write(
                 "title_id\tPPSA00001\nname\tBare\nbuild\t01.001\teboot=0123456789abcdef\npackage\t01.001\ngpu\tkyty\n"
                 "canonical_lineage\tlin1\npreset\ttitles/%s\n" % f)
             env = dict(NPS5_GAMES_DIR=os.path.join(d, "games"), NPS5_PUBLIC_DIR=d, NPS5_SCRATCH=os.path.join(d, "s"), NPS5_SELF_MEM_LIMIT_MB="18944",

@@ -2,7 +2,7 @@
 """kosmickrisp/build-kosmickrisp.sh --check-tools: the host prerequisites of the KosmicKrisp (Mesa) build, including
 spirv-llvm-translator (LLVMSPIRVLib, which Mesa's CLC compiler needs; issue #6), and the BUILDING.md brew line naming every
 Homebrew package the script asks for. Uses a fake Homebrew prefix and stub tools; nothing is built."""
-import os, re, stat, subprocess, sys, tempfile, unittest
+import os, re, shutil, stat, subprocess, sys, tempfile, unittest
 sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.join(HERE, "..")
@@ -24,6 +24,7 @@ def stub(path):
 class CheckTools(unittest.TestCase):
     def setUp(self):
         self.d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.d, True)
         self.brew = os.path.join(self.d, "brew")
         bindir = os.path.join(self.d, "bin")
         for t in ("git", "meson", "ninja", "python3", "bison"):     # python3 stub: the mako/yaml/packaging import check passes
@@ -36,7 +37,8 @@ class CheckTools(unittest.TestCase):
 
     def pc(self, d):
         os.makedirs(d, exist_ok=True)
-        open(os.path.join(d, "LLVMSPIRVLib.pc"), "w").write("Name: LLVMSPIRVLib\n")
+        with open(os.path.join(d, "LLVMSPIRVLib.pc"), "w") as fh:
+            fh.write("Name: LLVMSPIRVLib\n")
 
     def test_missing_llvmspirvlib_is_refused_with_the_brew_package_name(self):
         r = self.check()
@@ -54,6 +56,22 @@ class CheckTools(unittest.TestCase):
         self.pc(other)
         self.assertEqual(self.check(PKG_CONFIG_PATH="/nowhere:" + other).returncode, 0)
         self.assertNotEqual(self.check(PKG_CONFIG_PATH="/nowhere").returncode, 0)
+
+    def test_pkg_config_own_search_path_counts_first(self):
+        # a non-brew setup: pkg-config resolves LLVMSPIRVLib through its built-in pc_path, no .pc in the brew dirs
+        with open(os.path.join(self.d, "bin", "pkg-config"), "w") as fh:
+            fh.write('#!/bin/sh\ncase "$1" in --exists) exit 0;; --modversion) echo 21.1.0; exit 0;; esac\nexit 1\n')
+        os.chmod(os.path.join(self.d, "bin", "pkg-config"), 0o755)
+        r = self.check()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("pkg-config: LLVMSPIRVLib 21.1.0", r.stdout)
+
+    def test_unlinked_formula_in_opt_passes_and_is_reported(self):
+        d = os.path.join(self.brew, "opt", "spirv-llvm-translator", "lib", "pkgconfig")
+        self.pc(d)
+        r = self.check()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn(d, r.stdout)
 
     def test_missing_llvm_config_is_still_refused(self):
         self.pc(os.path.join(self.brew, "lib", "pkgconfig"))

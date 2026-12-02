@@ -7,7 +7,7 @@
 #
 # Usage:
 #   build-kosmickrisp.sh [--arch arm64|x86_64] [--work DIR] [--src DIR]
-#                        [--prefix DIR] [--jobs N]
+#                        [--prefix DIR] [--jobs N] [--check-tools]
 #
 #   --arch    arm64 (native, default) or x86_64 (cross-built, for Rosetta)
 #   --work    working dir for mesa source, build dirs and install (default: ./kk-build)
@@ -84,12 +84,19 @@ done
 LLVM_CONFIG="$BREW/opt/llvm/bin/llvm-config"
 [[ -x "$LLVM_CONFIG" ]] || die "missing $LLVM_CONFIG (brew install llvm)"
 # Mesa's CLC compiler (mesa_clc, kk_clc) needs LLVMSPIRVLib; meson finds it through pkg-config.
+# pkg-config's own search path counts first (non-brew setups); else the brew dirs, and a dir found there is exported so meson's
+# pkg-config sees it too (an unlinked formula keeps its .pc only under opt/).
 SPIRV_PC=""
-IFS=: read -ra PC_DIRS <<< "${PKG_CONFIG_PATH:-}"
-for d in ${PC_DIRS[@]+"${PC_DIRS[@]}"} "$BREW/lib/pkgconfig" "$BREW/opt/spirv-llvm-translator/lib/pkgconfig"; do
-    [[ -n "$d" && -f "$d/LLVMSPIRVLib.pc" ]] && { SPIRV_PC="$d/LLVMSPIRVLib.pc"; break; }
-done
-[[ -n "$SPIRV_PC" ]] || die "missing LLVMSPIRVLib.pc, needed by Mesa's CLC compiler (brew install spirv-llvm-translator)"
+if command -v pkg-config >/dev/null 2>&1 && pkg-config --exists LLVMSPIRVLib 2>/dev/null; then
+    SPIRV_PC="pkg-config: LLVMSPIRVLib $(pkg-config --modversion LLVMSPIRVLib 2>/dev/null)"
+else
+    IFS=: read -ra PC_DIRS <<< "${PKG_CONFIG_PATH:-}"
+    for d in ${PC_DIRS[@]+"${PC_DIRS[@]}"} "$BREW/lib/pkgconfig" "$BREW/opt/spirv-llvm-translator/lib/pkgconfig"; do
+        [[ -n "$d" && -f "$d/LLVMSPIRVLib.pc" ]] && { SPIRV_PC="$d/LLVMSPIRVLib.pc"; break; }
+    done
+    [[ -n "$SPIRV_PC" ]] || die "missing LLVMSPIRVLib.pc, needed by Mesa's CLC compiler (brew install spirv-llvm-translator)"
+    export PKG_CONFIG_PATH="$(dirname "$SPIRV_PC")${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+fi
 python3 -c 'import mako, yaml, packaging' 2>/dev/null \
     || die "python3 lacks mako/pyyaml/packaging; set KK_VENV to a venv that has them"
 if [[ "$CHECK_ONLY" == 1 ]]; then
