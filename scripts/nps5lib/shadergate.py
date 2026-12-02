@@ -28,7 +28,9 @@ is missing (custom shaders off) or below min_kernels_matched / min_pairs_matched
 "distinct + tolerance", USER 2026-12-01) when the number of DISTINCT overrides is below min_compute_distinct / min_gfx_distinct: where the
 use count was measured to vary run to run (g17 Sky Garden graphics 53..57) the use floor is the low end of that band and the distinct floor
 catches a dropped row at any use count. The distinct floor is a count (the floor file holds no keys), so it cannot tell one row from another.
-No baseline row for the title / route / GPU class = a WARN line "no baseline", never a FAIL. The counts are printed on every run."""
+No baseline row for the title / route / GPU class = a WARN line "no baseline", never a FAIL. The counts are printed on every run.
+A floor lowered because rows were pulled from a list carries "FLOOR FOLLOW <date> (<why>): <old> -> <new> ..." in its reason column; that
+note is printed on every run (floor_notes), so a floor never drops silently."""
 import os, re, sys
 
 GFX_SKIP_MAX = 20
@@ -114,6 +116,20 @@ def custom_rows(rows, gpu, route):
     return sel, ""
 
 
+FOLLOW_MARK = "FLOOR FOLLOW"
+
+
+def floor_notes(sel):
+    """A floor that followed a row pull (denyfail1202, 2026-12-02) says so in its reason column ('FLOOR FOLLOW <date> (<why>): old -> new ...');
+    the note is printed on every gate run so a lowered floor is never silent. -> [info line] per selected row with such a note."""
+    out = []
+    for r in sel:
+        i = r["reason"].find(FOLLOW_MARK)
+        if i >= 0:
+            out.append("custom shaders floor %s/%s: %s" % (r["gpu_class"], r["route"], r["reason"][i:]))
+    return out
+
+
 def custom_prepare(text, rows, gpu=None, route=None):
     """-> (info lines, bad lines, warn lines). Pure. Counts of the custom Metal shaders from the prepare log vs the committed floor."""
     info, bad, warn = [], [], []
@@ -139,6 +155,7 @@ def custom_prepare(text, rows, gpu=None, route=None):
         if p < minp:
             bad.append("custom shaders: %d pairs match on this Mac, baseline %d" % (p, minp))
     info.append("custom shaders baseline (GPU class %s%s): >= %d kernels, >= %d pairs matched" % (gpu, ", route " + route if route else "", mink, minp))
+    info.extend(floor_notes(sel))
     return info, bad, warn
 
 
@@ -170,6 +187,7 @@ def custom_game(text, rows, gpu=None, route=None):
         bad.append("custom shaders: %d distinct graphics overrides, baseline %d (route %s, GPU class %s)" % (len(set(gfx)), mingd, sel[0]["route"], gpu))
     dtxt = lambda d: "" if d is None else " (%d distinct)" % d
     info.append("custom shaders baseline (route %s, GPU class %s): >= %d compute%s, >= %d graphics%s" % (sel[0]["route"], gpu, minc, dtxt(mincd), ming, dtxt(mingd)))
+    info.extend(floor_notes(sel))
     return info, bad, warn
 
 

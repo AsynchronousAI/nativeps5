@@ -3,6 +3,10 @@
 Changes across the four repositories (this one, `nativeps5-recomp`, `nativeps5-kyty`, `nativeps5-anyps5`); the
 pinned commits are in [components.lock](components.lock).
 
+## Unreleased
+
+- **ASTRO BOT (01.007 and EU 01.019): 32 Metal pair rows (14 shader texts) no longer ship.** They broke their own correctness rule when re-checked (laptop M4 re-validation of the v1.4.6 rows with recorded failures, or the failure recorded on their own GPU class); KosmicKrisp's own shaders are used for them. 11 listed pair keys leave each list; the 01.007 M4 prepare floor follows (188 -> 177 matched pairs, note printed by the shader gate).
+
 ## v1.4.6
 
 **Update note: ASTRO BOT EU 01.019 (`PPSA21567`) rebuilds its shader cache once, from a much larger list.** The list is rebound for this release's Kyty codegen fingerprint (`fp-549e3f88`).

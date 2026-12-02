@@ -509,8 +509,8 @@ class AstroPairRowTests(unittest.TestCase):
     def test_valfix_dropped_rows_stay_out(self):
         """valfix: no row may carry the text of a row removed after the level-profile check (hashes in tests/data/valfix_dropped.tsv)."""
         p = os.path.join(HERE, "data", "valfix_dropped.tsv")
-        gone = {tuple(l.split("\t")[2:4]) for l in open(p).read().splitlines() if l and not l.startswith("#")}
-        self.assertEqual(len(gone), 119)      # 117 + 8 texts of the 2026-12-01 shipgate drop - 6 texts re-admitted the same day (USER OK)
+        gone = {tuple(l.split("\t")[2:4]) for l in open(p).read().splitlines() if l and not l.startswith("#") and l.split("\t")[6] != "DENYFAIL"}
+        self.assertEqual(len(gone), 119)      # tier DENYFAIL is per class (test_denyfail1202_rows_stay_out)      # 117 + 8 texts of the 2026-12-01 shipgate drop - 6 texts re-admitted the same day (USER OK)
         for r in self.rows():
             self.assertNotIn((r[7], r[8]), gone)
 
@@ -533,6 +533,25 @@ class AstroPairRowTests(unittest.TestCase):
             if len(f) == 3 and f[0] in ("cs", "fs"):
                 self.assertIn(f[2], deny)
 
+    def test_denyfail1202_rows_stay_out(self):
+        """denyfail1202 (USER 2026-12-02 "check then pull"): the 32 shipped v1.4.6 rows (14 texts) whose own rule failed on the laptop M4
+        re-validation or on own-class box verdicts are out of BOTH ASTRO lists, for that class (row key + texts + mode + class); a text may
+        still ship on a class where it was re-validated within its rule. Their metal-expected lines say off:dropped-correctness:denyfail-1202."""
+        dr = denyfail_rows()
+        self.assertEqual(len(dr), 32)
+        self.assertEqual(len({(r[2], r[3]) for r in dr}), 14)
+        self.assertEqual(sorted({r[5] for r in dr}), ["g16", "g17", "g18"])
+        for gid in ASTRO_IDS:
+            rows = [l.split("\t") for l in open(os.path.join(game.REPO, "games", gid, "metal-gfx-pairs.tsv")).read().splitlines() if l.startswith("gfx\t")]
+            shipped = {(r[5], r[6], r[7], r[8], r[15], r[16]) for r in rows}
+            for r in dr:
+                self.assertNotIn(tuple(r[:6]), shipped, (gid, r[:2], r[5]))
+                same_text = [x for x in rows if (x[7], x[8]) == (r[2], r[3]) and x[16] in (r[5], "*")]
+                self.assertFalse(same_text, (gid, r[:2], r[5]))                  # no other row serves the pulled text on that class
+            exp = open(os.path.join(game.REPO, "games", gid, "metal-expected.tsv")).read().splitlines()
+            off = {tuple(l.split("\t")[1:3]) for l in exp if "\toff:dropped-correctness:denyfail-1202\t" in l}
+            self.assertEqual({("%s/%s" % (r[0], r[1]), r[5]) for r in dr}, off, gid)
+
     def test_relabel56_d9_rows_are_outprec1(self):
         """relabel56: the 56 D9-class rows ship as outprec:1 (never exact); none of the 33 P7-only dropped rows ships."""
         p = os.path.join(HERE, "data", "relabel56.tsv")
@@ -540,8 +559,12 @@ class AstroPairRowTests(unittest.TestCase):
         self.assertEqual(len(keys), 56)
         rows = self.rows()
         got = {(r[5], r[6], r[15], r[16]): r[17] for r in rows}
-        for k in keys:
+        pulled = {tuple(r[:2] + r[4:6]) for r in denyfail_rows()}        # denyfail1202: 10 of the 56 are pulled (rule broken on re-validation)
+        self.assertEqual(len(keys & pulled), 10)
+        for k in keys - pulled:
             self.assertEqual(got.get(k), "outprec:1", k)
+        for k in keys & pulled:
+            self.assertNotIn(k, got)
         p7 = [l.split("\t") for l in open(os.path.join(HERE, "data", "valfix_dropped.tsv")).read().splitlines()
               if l and not l.startswith("#")]
         p7 = [r for r in p7 if r[6] == "P7"]
@@ -635,13 +658,19 @@ class AstroBestRowsTests(unittest.TestCase):
 
     def test_g18_rows_copy_the_g16_text(self):
         g18 = [r for r in self.rows() if r[14] == "autoval,m6flags-bestrows"]
-        self.assertEqual(sorted((r[5][:8], r[6][:8], r[19]) for r in g18), [("30694d82", "498960f2", "0.6802"), ("9b8c69da", "90c2ee57", "0.9005"), ("e6452675", "70ffd7b9", "0.8308")])
+        self.assertEqual(sorted((r[5][:8], r[6][:8], r[19]) for r in g18), [("30694d82", "498960f2", "0.6802"), ("9b8c69da", "90c2ee57", "0.9005")])   # e6452675/70ffd7b9 g18 pulled by denyfail1202 (exact rule, 1 word on M6)
         for r in g18:
             self.assertEqual((r[16], r[17], r[18]), ("g18", "exact", "faster"))
             self.assertLess(float(r[19]), 0.95)
             twin = [x for x in self.rows() if x[16] == "g16" and x[5] == r[5] and x[6] == r[6]]
             self.assertEqual(len(twin), 1, r[5:7])
             self.assertEqual((twin[0][7], twin[0][8], twin[0][15]), (r[7], r[8], r[15]))      # same text, same mode as the g16 row
+
+
+def denyfail_rows():
+    """tests/data/valfix_dropped.tsv rows of tier DENYFAIL (2026-12-02): kk_vs kk_fs sha256_vs sha256_fs mode class tier reason"""
+    p = os.path.join(HERE, "data", "valfix_dropped.tsv")
+    return [l.split("\t") for l in open(p).read().splitlines() if l and not l.startswith("#") and l.split("\t")[6] == "DENYFAIL"]
 
 
 REKEY_ROW_RE = re.compile(r"^rekey-([0-9a-f]{8})-([0-9a-f]{8})(?:,pendval)?$")   # an alias row's whole evidence (the checker allows 48 characters)
@@ -758,14 +787,14 @@ class AstroPairAliasRowTests(unittest.TestCase):
         fs_only = [r for r in al if r[5].startswith(tok(r)[0])]
         mesh = [r for r in al if r[9].startswith("mesh")]
         al, fs_only = [r for r in al if r not in mesh], [r for r in fs_only if r not in mesh]
-        self.assertEqual((len(al), len(fs_only)), (95, 83))      # 97 / 85 less the 2 alias rows of 70e345eb that stay dropped (2026-12-01);      # rekeymerge: 107 - 11 dropped, 383alias: one of them (383bf9ae/001316dd g16) restored under outprec:1
+        self.assertEqual((len(al), len(fs_only)), (88, 76))      # denyfail1202 (2026-12-02): 7 fragment-only alias rows pulled from 95 / 83; 97 / 85 less the 2 alias rows of 70e345eb that stay dropped (2026-12-01);      # rekeymerge: 107 - 11 dropped, 383alias: one of them (383bf9ae/001316dd g16) restored under outprec:1
         for r in fs_only:
             self.assertFalse(r[6].startswith(tok(r)[1]), r[6])
         by_cls = {}
         for r in al:
             by_cls[r[16]] = by_cls.get(r[16], 0) + 1
-        self.assertEqual(by_cls, {"*": 5, "g16": 52, "g17": 5, "g18": 33})    # 53 / 34 less 1 + 1 (70e345eb alias rows, 2026-12-01 shipgate)
-        self.assertEqual(len(rows) - len(al) - len(mesh), 429)               # 433 less the 4 non-alias rows of 70e345eb / f36e436c (2026-12-01 shipgate); 433 = the v1.4.4 rows are all still there (352 + the 9 mesh rows, plain rows) + 8 bestrows rows + 64 g17add rows
+        self.assertEqual(by_cls, {"*": 5, "g16": 48, "g17": 5, "g18": 30})    # denyfail1202: g16 -4, g18 -3 from 52 / 33; 53 / 34 less 1 + 1 (70e345eb alias rows, 2026-12-01 shipgate)
+        self.assertEqual(len(rows) - len(al) - len(mesh), 404)               # denyfail1202: 25 plain rows pulled from 429; 433 less the 4 non-alias rows of 70e345eb / f36e436c (2026-12-01 shipgate); 433 = the v1.4.4 rows are all still there (352 + the 9 mesh rows, plain rows) + 8 bestrows rows + 64 g17add rows
         self.assertFalse([r for r in al if r[9].startswith("mesh")])         # mesh pipelines: test_astro_mesh_rows
 
     def test_astro_mesh_rows(self):
@@ -930,8 +959,8 @@ class AstroG17AddRowTests(unittest.TestCase):
 
     def test_count_and_shape(self):
         a = self.add()
-        self.assertEqual(len(a), 64)
-        self.assertEqual(len({(r[5], r[6]) for r in a}), 64)
+        self.assertEqual(len(a), 51)                                     # 64 less the 13 g17 rows pulled by denyfail1202 (2026-12-02)
+        self.assertEqual(len({(r[5], r[6]) for r in a}), 51)
         for r in a:
             self.assertEqual(len(r), 20)
             self.assertEqual((r[16], r[18]), ("g17", "faster"), r[5:7])

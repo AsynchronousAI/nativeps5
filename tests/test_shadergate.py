@@ -146,6 +146,20 @@ class CustomShaders(unittest.TestCase):
         self.assertIn("matched on this Mac: 68 of 76 listed kernels, 188 of 288 listed pairs (GPU class g16@os27)", out)
         self.assertIn(">= 68 kernels, >= 188 pairs", out)
 
+    def test_followed_floor_prints_its_note_on_every_run(self):
+        """denyfail1202: a floor lowered after a row pull says so on every prepare and game run; a plain floor prints no note."""
+        fol = dict(ROW, min_pairs_matched=177, reason="r. FLOOR FOLLOW 2026-12-02 (denyfail1202, test): pairs matched 188 -> 177")
+        ok, lines = self.prep(GEN + MATCH % (68, 177) + COMPILED % 0, rows=(fol,))
+        self.assertTrue(ok)
+        out = "\n".join(lines)
+        self.assertIn("custom shaders floor g16@os27/hoover_beach: FLOOR FOLLOW 2026-12-02 (denyfail1202, test): pairs matched 188 -> 177", out)
+        self.assertFalse(self.prep(GEN + MATCH % (68, 176) + COMPILED % 0, rows=(fol,))[0])      # the followed floor still gates
+        self.assertNotIn("FLOOR FOLLOW", "\n".join(self.prep(GEN + MATCH % (68, 188) + COMPILED % 0)[1]))
+        info, bad, warn = G.custom_game(overrides(19, 73), [fol], "g16@os27", "hoover_beach")
+        self.assertEqual(bad, [])
+        self.assertTrue([l for l in info if "FLOOR FOLLOW" in l and "188 -> 177" in l])
+        self.assertEqual(G.floor_notes([ROW]), [])
+
     def test_prepare_below_baseline_fails(self):
         self.assertFalse(self.prep(GEN + MATCH % (67, 188))[0])
         self.assertFalse(self.prep(GEN + MATCH % (68, 187))[0])
@@ -192,7 +206,9 @@ class CustomShaders(unittest.TestCase):
                 self.assertIsNone(__import__("re").search(r"\b[0-9a-f]{16}\b", line), f)
         r = G.read_custom(os.path.join(G.CUSTOM_DIR, "PPSA21564.tsv"))[0]
         self.assertEqual((r["gpu_class"], r["route"], r["min_kernels_matched"], r["min_pairs_matched"], r["min_compute_used"], r["min_gfx_used"]),
-                         ("g16@os27", "hoover_beach", 68, 188, 19, 73))
+                         ("g16@os27", "hoover_beach", 68, 177, 19, 73))           # denyfail1202 (2026-12-02): pairs floor followed 188 -> 177
+        self.assertIn("FLOOR FOLLOW 2026-12-02 (denyfail1202", r["reason"])
+        self.assertIn("188 -> 177", r["reason"])
         # ASTRO EU 01.019 (aeushaders2 2026-12-01): one Sky Garden row per class; only g17 (box 3 M5) has measured override use so far
         eu = {r["gpu_class"]: r for r in G.read_custom(os.path.join(G.CUSTOM_DIR, "PPSA21567.tsv"))}
         self.assertEqual(sorted(eu), ["g16@os27", "g17@os27", "g18@os27"])
