@@ -43,13 +43,14 @@ Build time on box 3 (M5 Pro, `-j 4`): about 6 minutes for the v1.4.6 RC.
 scripts/nps5 cache prepare PPSA21567
 ```
 
-The v1.4.6 list is much larger than v1.4.5's (1,764 shaders, 2,019 permutations, 3,542 pipelines, was 579 / 745 / 531),
+The v1.4.6 list is much larger than the bring-up's first 01.019 list (1,764 shaders, 2,019 permutations, 3,542 pipelines,
+was 579 / 745 / 531),
 so the first prepare takes longer:
 
 | Mac | start state | prepare wall time |
 |---|---|---|
 | M5 Pro (box 3), v1.4.6 RC, High Power | empty cache | 2,164 s (36 min); 4,048 graphics + 174 compute pipelines replayed |
-| M5 Pro (box 3), v1.4.6 RC, High Power | v1.4.5 cache (upgrade) | 2,150 s (36 min) |
+| M5 Pro (box 3), v1.4.6 RC, High Power | cache of the bring-up stack (upgrade) | 2,150 s (36 min) |
 | M4 Pro laptop, v1.4.6 pre-RC | 1,061 Metal libraries already in the store | 1,375 s (23 min); not a cold figure |
 
 A loading card with a progress bar is open the whole time. **Stopping is safe**: run the command again and it continues
