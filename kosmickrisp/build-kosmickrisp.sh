@@ -88,19 +88,20 @@ LLVM_CONFIG="$BREW/opt/llvm/bin/llvm-config"
 # pkg-config sees it too (an unlinked formula keeps its .pc only under opt/).
 SPIRV_PC=""
 if command -v pkg-config >/dev/null 2>&1 && pkg-config --exists LLVMSPIRVLib 2>/dev/null; then
-    SPIRV_PC="pkg-config: LLVMSPIRVLib $(pkg-config --modversion LLVMSPIRVLib 2>/dev/null)"
+    SPIRV_PC="pkg-config: LLVMSPIRVLib $(pkg-config --modversion LLVMSPIRVLib 2>/dev/null || true)"
 else
     IFS=: read -ra PC_DIRS <<< "${PKG_CONFIG_PATH:-}"
     for d in ${PC_DIRS[@]+"${PC_DIRS[@]}"} "$BREW/lib/pkgconfig" "$BREW/opt/spirv-llvm-translator/lib/pkgconfig"; do
         [[ -n "$d" && -f "$d/LLVMSPIRVLib.pc" ]] && { SPIRV_PC="$d/LLVMSPIRVLib.pc"; break; }
     done
     [[ -n "$SPIRV_PC" ]] || die "missing LLVMSPIRVLib.pc, needed by Mesa's CLC compiler (brew install spirv-llvm-translator)"
-    export PKG_CONFIG_PATH="$(dirname "$SPIRV_PC")${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+    SPIRV_DIR=$(dirname "$SPIRV_PC")
+    case ":${PKG_CONFIG_PATH:-}:" in *":$SPIRV_DIR:"*) ;; *) export PKG_CONFIG_PATH="$SPIRV_DIR${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}";; esac
 fi
 python3 -c 'import mako, yaml, packaging' 2>/dev/null \
     || die "python3 lacks mako/pyyaml/packaging; set KK_VENV to a venv that has them"
 if [[ "$CHECK_ONLY" == 1 ]]; then
-    log "host tools present (llvm-config: $LLVM_CONFIG, LLVMSPIRVLib: $SPIRV_PC)"
+    log "host tools present (llvm-config: $LLVM_CONFIG, LLVMSPIRVLib: $SPIRV_PC, PKG_CONFIG_PATH: ${PKG_CONFIG_PATH:-})"
     exit 0
 fi
 

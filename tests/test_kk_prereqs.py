@@ -30,6 +30,10 @@ class CheckTools(unittest.TestCase):
         for t in ("git", "meson", "ninja", "python3", "bison"):     # python3 stub: the mako/yaml/packaging import check passes
             stub(os.path.join(bindir, t))
         stub(os.path.join(self.brew, "opt", "llvm", "bin", "llvm-config"))
+        # a host pkg-config (e.g. /usr/bin on Linux) must not decide these tests: by default it knows nothing
+        with open(os.path.join(bindir, "pkg-config"), "w") as fh:
+            fh.write("#!/bin/sh\nexit 1\n")
+        os.chmod(os.path.join(bindir, "pkg-config"), 0o755)
         self.env = {"PATH": bindir + ":/usr/bin:/bin:/usr/sbin", "HOME": self.d, "NPS5_BREW_PREFIX": self.brew}
 
     def check(self, **extra):
@@ -71,7 +75,13 @@ class CheckTools(unittest.TestCase):
         self.pc(d)
         r = self.check()
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn(d, r.stdout)
+        self.assertIn("LLVMSPIRVLib: " + os.path.join(d, "LLVMSPIRVLib.pc"), r.stdout)
+        # exported for meson's pkg-config, once
+        m = re.search(r"PKG_CONFIG_PATH: ([^)]*)\)", r.stdout)
+        self.assertTrue(m, r.stdout)
+        self.assertEqual(m.group(1).split(":")[0], d)
+        r2 = self.check(PKG_CONFIG_PATH=d)
+        self.assertEqual(re.search(r"PKG_CONFIG_PATH: ([^)]*)\)", r2.stdout).group(1), d)
 
     def test_missing_llvm_config_is_still_refused(self):
         self.pc(os.path.join(self.brew, "lib", "pkgconfig"))
