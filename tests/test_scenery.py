@@ -534,7 +534,8 @@ class Wiring(unittest.TestCase):
     def test_title_without_rows_is_unchanged(self):
         self.titles("PPSA00002", "")
         base = self.plan([], tid="PPSA00002"); pl = self.plan(["--scenery", "minimal"], tid="PPSA00002")
-        self.assertEqual(pl.words(), base.words()); self.assertTrue(any("no scenery rows" in w for w in pl.warnings))
+        stamp = lambda ws: [re.sub(r"/runs/PPSA00002/\d{8}-\d{6}", "/runs/PPSA00002/<time>", w) for w in ws]   # the two plans may straddle a second
+        self.assertEqual(stamp(pl.words()), stamp(base.words())); self.assertTrue(any("no scenery rows" in w for w in pl.warnings))
 
     def test_other_game_version_gets_no_overlay_and_a_warning(self):
         self.titles("PPSA00001", "")
