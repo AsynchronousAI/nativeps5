@@ -2,7 +2,7 @@
 """Every shipped games/*/pipelines.kyplst must be free of dirty compute input-info bytes (kyplst.py check), the 2026-11-30 ASTRO
 regression (junk indirect/async bytes -> the prepare built keys the game never dispatches -> live compiles).
 
-KNOWN_DIRTY is the explicit exemption list (empty since the SAROS list was repaired, v1.4.6). An id listed there FAILS once its list is
+KNOWN_DIRTY is the explicit exemption list (v1.4.6: SAROS ships its v1.4.5 list; the repair waits for a SAROS run). An id listed there FAILS once its list is
 clean, so an exemption cannot outlive its reason.
 A list repaired after its no-game-code proof keeps the proof's counts: its .verified names the proved bytes (proof_sha256) and the
 shaders count of the counts= line must still equal the list's entries."""
@@ -13,7 +13,11 @@ ROOT = os.path.join(HERE, "..")
 sys.path.insert(0, os.path.join(ROOT, "scripts", "nps5lib"))
 import kyplst as K  # noqa: E402
 
-KNOWN_DIRTY = set()
+KNOWN_DIRTY = {"PPSA07631"}          # v1.4.6 ships SAROS's v1.4.5 list; the repair waits for one SAROS prepare + run (v1.4.7 backlog)
+
+# v1.4.6 pin: SAROS's shipped list is byte-for-byte the v1.4.5 one (it could not be re-gated: no SAROS game data). Changing it is a
+# deliberate act: update this sha only together with a SAROS prepare + run.
+SAROS_V145_SHA256 = "0520afbf2337bcb2ce3a4e26fa5cab9d11a9d325b37ba6bc8b0dace1308e7369"
 
 HAVE_ZSTD = True
 try:
@@ -35,6 +39,11 @@ class Shipped(unittest.TestCase):
                 continue
             self.assertEqual(st["repaired"], 0, "%s: %d compute entries with dirty padding; run: python3 -I scripts/nps5lib/kyplst.py fix LIST OUT" % (gid, st["repaired"]))
             self.assertEqual(st["unknown_layout"], 0, "%s: compute input info of an unknown layout" % gid)
+
+    def test_saros_list_is_the_v145_one(self):
+        import hashlib
+        with open(os.path.join(ROOT, "games", "PPSA07631", "pipelines.kyplst"), "rb") as f:
+            self.assertEqual(hashlib.sha256(f.read()).hexdigest(), SAROS_V145_SHA256)
 
     def test_repaired_lists_keep_their_proved_counts(self):
         for path in sorted(glob.glob(os.path.join(ROOT, "games", "*", "pipelines.kyplst"))):

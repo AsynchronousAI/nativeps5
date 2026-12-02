@@ -143,8 +143,8 @@ class Files(unittest.TestCase):
             K.read_sections(bytes(data))
 
     # A title listed here is known dirty; the test fails once its list is clean, so the entry is removed in the commit that lands the fix.
-    # Empty since v1.4.6 (SAROS repaired; its .verified carries the proof over, tests/test_shipped_lists.py checks the proved counts).
-    PENDING = {}
+    # v1.4.6 ships SAROS's v1.4.5 list unchanged (no SAROS run could gate the repaired one): the repair is v1.4.7 backlog.
+    PENDING = {"PPSA07631": "the repaired list (543 compute padding bytes) ships after one SAROS prepare + run (v1.4.7 backlog)"}
 
     def test_shipped_lists_derive_their_recorded_compute_keys(self):
         # regression (v1.4.5): ASTRO's list had 70 compute entries (SAROS 524) whose padding made the loader derive a key no dispatch uses
