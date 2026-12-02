@@ -57,10 +57,20 @@ class AstroEUProfile(unittest.TestCase):
         self.assertEqual(e["KK_METAL_CACHE_ID"], "com.nativeps5.kyty." + EU)
         self.assertEqual(e["ASTROHYBRID_CACHE_TITLE_ID"], EU)
 
+    # rows measured on 01.019 only (box 3); 01.007 keeps its own set
+    EU_ONLY_ENV = {("MallocLargeCache=0", "gpu=kyty")}
+
     def test_generic_env_rows_carried_over(self):
         def rows(tid):
             return {(r[0], r[1] if len(r) > 1 else "-") for r in prof(tid).get("env") if JP not in r[0] and EU not in r[0]}
-        self.assertEqual(rows(JP), rows(EU))
+        self.assertEqual(rows(JP), rows(EU) - self.EU_ONLY_ENV)
+
+    def test_malloc_large_cache_off_on_kyty_only(self):
+        # memtrim019: freed large blocks are returned at once (libmalloc reads the word at process start, so it must be in the
+        # launch environment, which the profile env is); not on the anyps5 back end, which was not measured
+        self.assertEqual(env(EU)["MallocLargeCache"], "0")
+        self.assertNotIn("MallocLargeCache", env(EU, "anyps5"))
+        self.assertTrue(self.EU_ONLY_ENV <= {(r[0], r[1] if len(r) > 1 else "-") for r in prof(EU).get("env")})
         self.assertEqual(prof(JP).get("env_forbidden"), prof(EU).get("env_forbidden"))
 
     def test_no_rows_of_changed_level_files(self):
