@@ -538,7 +538,7 @@ class AstroPairRowTests(unittest.TestCase):
         re-validation or on own-class box verdicts are out of BOTH ASTRO lists, for that class (row key + texts + mode + class); a text may
         still ship on a class where it was re-validated within its rule. Their metal-expected lines say off:dropped-correctness:denyfail-1202."""
         dr = denyfail_rows()
-        self.assertEqual(len(dr), 32)
+        self.assertEqual(len(dr), 31)                                     # 32 less the g16 world-map row re-admitted as outprec:1d (v1.4.7, D122)
         self.assertEqual(len({(r[2], r[3]) for r in dr}), 14)
         self.assertEqual(sorted({r[5] for r in dr}), ["g16", "g17", "g18"])
         for gid in ASTRO_IDS:
@@ -560,9 +560,9 @@ class AstroPairRowTests(unittest.TestCase):
         rows = self.rows()
         got = {(r[5], r[6], r[15], r[16]): r[17] for r in rows}
         pulled = {tuple(r[:2] + r[4:6]) for r in denyfail_rows()}        # denyfail1202: 10 of the 56 are pulled (rule broken on re-validation)
-        self.assertEqual(len(keys & pulled), 10)
+        self.assertEqual(len(keys & pulled), 9)                         # v1.4.7: one of the 10 back as outprec:1d (D122 denormal exception)
         for k in keys - pulled:
-            self.assertEqual(got.get(k), "outprec:1", k)
+            self.assertEqual(got.get(k), D122_ROWS.get(k, "outprec:1"), k)
         for k in keys & pulled:
             self.assertNotIn(k, got)
         p7 = [l.split("\t") for l in open(os.path.join(HERE, "data", "valfix_dropped.tsv")).read().splitlines()
@@ -665,6 +665,35 @@ class AstroBestRowsTests(unittest.TestCase):
             twin = [x for x in self.rows() if x[16] == "g16" and x[5] == r[5] and x[6] == r[6]]
             self.assertEqual(len(twin), 1, r[5:7])
             self.assertEqual((twin[0][7], twin[0][8], twin[0][15]), (r[7], r[8], r[15]))      # same text, same mode as the g16 row
+
+
+# Near-exact rules a Metal list row may carry (column 18). A new rule needs a decisions entry and the validator change first.
+# outprec:1d (USER 2026-12-02 "Allow denormal-only", D122): outprec:1, plus a lane beyond 1 unit passes when both values are zero/subnormal
+# in the RT's f16/f32 format and differ by at most that format's smallest normal (never unorm/packed/integer RTs, NaN/inf, buffers).
+REGISTERED_RULES = ("exact", "outprec:1", "outprec:2", "outprec:2,nanedge", "outprec:1d", "edgeword:32", "edgeword:32,vary:1e-3", "prepack-f16ulp:2")
+D122_ROWS = {("6b84023b62d7e3e7", "c9d177f337fe0935", "fix6+perfr+xf=3", "g16"): "outprec:1d"}
+
+
+class RuleRegistryTests(unittest.TestCase):
+    def test_every_row_rule_is_registered(self):
+        for gid in ASTRO_IDS:
+            for l in open(os.path.join(game.REPO, "games", gid, "metal-gfx-pairs.tsv")).read().splitlines():
+                if l.startswith("gfx\t"):
+                    self.assertIn(l.split("\t")[17], REGISTERED_RULES, (gid, l.split("\t")[5:7]))
+
+    def test_denormal_rule_rows(self):
+        """v1.4.7 (D122): exactly the g16 world-map row ships as outprec:1d in both ASTRO lists, with the texts it was re-validated with;
+        its g17 and g18 rows stay pulled (own-class box FAIL)."""
+        for gid in ASTRO_IDS:
+            rows = [l.split("\t") for l in open(os.path.join(game.REPO, "games", gid, "metal-gfx-pairs.tsv")).read().splitlines() if l.startswith("gfx\t")]
+            d = [r for r in rows if r[17] == "outprec:1d"]
+            self.assertEqual({(r[5], r[6], r[15], r[16]): r[17] for r in d}, D122_ROWS, gid)
+            self.assertEqual((d[0][7][:8], d[0][8][:8]), ("26249e5a", "6d0dd204"))
+            self.assertFalse([r for r in rows if (r[5], r[6]) == ("6b84023b62d7e3e7", "c9d177f337fe0935") and r[16] in ("g17", "g18")], gid)
+            exp = open(os.path.join(game.REPO, "games", gid, "metal-expected.tsv")).read().splitlines()
+            self.assertIn("gfx\t6b84023b62d7e3e7/c9d177f337fe0935\tg16\tship\t1", exp)
+            guests = open(os.path.join(game.REPO, "games", gid, "metal-guests.tsv")).read().splitlines()
+            self.assertIn("fs\tc9d177f337fe0935\t0f2fb49469523911", guests)
 
 
 def denyfail_rows():
@@ -794,7 +823,7 @@ class AstroPairAliasRowTests(unittest.TestCase):
         for r in al:
             by_cls[r[16]] = by_cls.get(r[16], 0) + 1
         self.assertEqual(by_cls, {"*": 5, "g16": 48, "g17": 5, "g18": 30})    # denyfail1202: g16 -4, g18 -3 from 52 / 33; 53 / 34 less 1 + 1 (70e345eb alias rows, 2026-12-01 shipgate)
-        self.assertEqual(len(rows) - len(al) - len(mesh), 404)               # denyfail1202: 25 plain rows pulled from 429; 433 less the 4 non-alias rows of 70e345eb / f36e436c (2026-12-01 shipgate); 433 = the v1.4.4 rows are all still there (352 + the 9 mesh rows, plain rows) + 8 bestrows rows + 64 g17add rows
+        self.assertEqual(len(rows) - len(al) - len(mesh), 405)               # v1.4.7: +1 (g16 world-map row back as outprec:1d, D122); denyfail1202: 25 plain rows pulled from 429; 433 less the 4 non-alias rows of 70e345eb / f36e436c (2026-12-01 shipgate); 433 = the v1.4.4 rows are all still there (352 + the 9 mesh rows, plain rows) + 8 bestrows rows + 64 g17add rows
         self.assertFalse([r for r in al if r[9].startswith("mesh")])         # mesh pipelines: test_astro_mesh_rows
 
     def test_astro_mesh_rows(self):

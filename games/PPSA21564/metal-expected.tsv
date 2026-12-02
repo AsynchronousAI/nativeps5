@@ -776,7 +776,7 @@ gfx	6a1c893a7e636dc6/10be334fa1d76a4a	g18	ship	1
 gfx	6b84023b62d7e3e7/211c73532bfbeae4	g16	ship	1
 gfx	6b84023b62d7e3e7/211c73532bfbeae4	g17	ship	0
 gfx	6b84023b62d7e3e7/211c73532bfbeae4	g18	ship	1
-gfx	6b84023b62d7e3e7/c9d177f337fe0935	g16	off:dropped-correctness:denyfail-1202	1
+gfx	6b84023b62d7e3e7/c9d177f337fe0935	g16	ship	1
 gfx	6b84023b62d7e3e7/c9d177f337fe0935	g17	off:dropped-correctness:denyfail-1202	0
 gfx	6b84023b62d7e3e7/c9d177f337fe0935	g18	off:dropped-correctness:denyfail-1202	1
 gfx	6eb45fb56e5eab19/0454bafab5456ea9	g16	off:untested-g16	0

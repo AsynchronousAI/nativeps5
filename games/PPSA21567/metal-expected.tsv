@@ -974,7 +974,7 @@ gfx	6b84023b62d7e3e7/a153cd42c6a47133	g18	off:untested-g18	0
 gfx	6b84023b62d7e3e7/b4a775b380bdcc2c	g16	ship	0
 gfx	6b84023b62d7e3e7/b4a775b380bdcc2c	g17	ship	0
 gfx	6b84023b62d7e3e7/b4a775b380bdcc2c	g18	off:untested-g18	0
-gfx	6b84023b62d7e3e7/c9d177f337fe0935	g16	off:dropped-correctness:denyfail-1202	1
+gfx	6b84023b62d7e3e7/c9d177f337fe0935	g16	ship	1
 gfx	6b84023b62d7e3e7/c9d177f337fe0935	g17	off:dropped-correctness:denyfail-1202	0
 gfx	6b84023b62d7e3e7/c9d177f337fe0935	g18	off:dropped-correctness:denyfail-1202	1
 gfx	6eb45fb56e5eab19/0454bafab5456ea9	g16	off:untested-g16	0
