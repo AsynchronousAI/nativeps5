@@ -11,6 +11,7 @@
 | Measure a change and write the PR evidence | [agents/evidence.md](agents/evidence.md) |
 | Work as or with a coding agent | [agents/README.md](agents/README.md) |
 | Work on one title | [../games/](../games/README.md) |
+| Play ASTRO BOT EU 01.019, or see how it was brought up | [astrobot-eu-01019.md](astrobot-eu-01019.md) |
 | Promote a validated setting into a profile |  [promotion.md](promotion.md) |
 | Look up an environment switch | [env_switches.tsv](env_switches.tsv) |
 

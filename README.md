@@ -13,6 +13,7 @@ You need your own legally dumped copy of each game. Each game's note records the
 | Game | Title ID | Version | Status |
 |---|---|---|---|
 | [ASTRO BOT](games/PPSA21564/README.md) | `PPSA21564` | 01.007 | **Supported (preview).** Title, world map and every level tried show a correct picture; controller works. Performance table below. |
+| [ASTRO BOT (EU package)](games/PPSA21567/README.md) | `PPSA21567` | 01.019 | **Supported (preview), v1.4.6.** Built from your own debug/fake-signed package, read in place (exFAT, FAT, NTFS or APFS drive). Same defaults as 01.007 (MetalFX 720p, automatic render scale), physics sub-steps, Apes level fix and world-map seeds re-found for 01.019; a shader list of 3,542 pipelines (cold prepare 36 min on an M5 Pro); Sky Garden 21.6 fps at 98 % game speed on an M5 Pro (n=1). Your 01.007 save carries over. Start here: [player guide and bring-up record](docs/astrobot-eu-01019.md). |
 | [SAROS](games/PPSA07631/README.md) | `PPSA07631` | 01.005.002 | **Plays, not yet measured.** Builds and starts with v1.4.1 or later (v1.4.0 and v1.3.x could not build it). Unreal Engine 5.5, Kyty back end, MetalFX 720p scene to 4K. On an M5 Pro, three 150 s player-path runs ended DONE_FIXED and a user played it in a level with a DualSense: it plays well. **Frame rate: not measured, no claim.** The warm shader list (1,392 shaders, 410 pipelines) is built behind the loading card on the first start (206 s on an M5 Pro from an empty cache; v1.4.4: about 10 minutes after the shader-compiler change, 9 min 46 s measured) and later starts compiled 0 shaders live. Needs about 16.5 GB of memory on the first start. Start it with `nps5 run PPSA07631 --play` (the .app skips the warm list). |
 | [God of War Sons of Sparta](games/PPSA28997/README.md) | `PPSA28997` | 01.008 | **Playable.** Unity IL2CPP player: boots, plays the intro (press Cross to skip it), the title menu, a new game and the intro cutscene, and renders the first level (the Cyclops fight) correctly with HUD, text and parallax; about 88 fps uncapped (p99 22 ms) measured on an M4 Pro on 2026-11-23, and the v1.2.4 smoke run on an M5 Pro averaged about 115 fps (p50 8.0 ms). Audio and a real-controller session are not verified; only the first level has been tried. |
 | [Cronos: The New Dawn](games/PPSA24096/README.md) | `PPSA24096` | 01.010.000 | **Bring-up only, not supported.** Boots to the menu and into the game with a warm cache; no gameplay frame rate measured, no profile yet. |
@@ -24,7 +25,7 @@ You need your own legally dumped copy of each game. Each game's note records the
 
 ### General
 
-- **Preview software.** Apple silicon only. ASTRO BOT is the one supported title; verified on an M4 Pro and an M5 Pro (24 GB) with macOS 26 and 27. M1, M2 and M3 Macs are untested.
+- **Preview software.** Apple silicon only. ASTRO BOT (01.007 `PPSA21564` and the EU package 01.019 `PPSA21567`) is the one supported title; verified on an M4 Pro and an M5 Pro (24 GB) with macOS 26 and 27. M1, M2 and M3 Macs are untested.
 - **You need your own legally dumped copy** of the game; nothing from any game is here or in the components.
 - **Memory:** 24 GB or more. `nps5 run` keeps a memory self-limit (about 18.9 GB on a 24 GB Mac) that is never raised for a scene. A 16 GB Mac will not run an ASTRO BOT level or SAROS.
 
@@ -50,9 +51,10 @@ Details and causes: [ASTRO BOT known issues](games/PPSA21564/README.md#known-iss
 
 ## Where the project is
 
-The latest release is **v1.4.4** (see [CHANGELOG.md](CHANGELOG.md) for every release). It is still a preview for people who are comfortable building from source and reading logs, but it is well past a proof of concept:
+The latest release is **v1.4.6** (see [CHANGELOG.md](CHANGELOG.md) for every release). It is still a preview for people who are comfortable building from source and reading logs, but it is well past a proof of concept:
 
 - **ASTRO BOT** is the reference title. The title screen, the world map and every level tried show a correct picture and play with a controller (DualSense haptics and motion included). Releases since v1.0 added physics that holds up at lower frame rates, an automatic 720p / 540p render scale, game speed that tracks real time (98 % in the Sky Garden check), our own verified Metal shaders for a large part of the game (hundreds of graphics and compute rows, chosen per GPU class: M4, M5 and M6 family), a warm shader list so first visits stutter less, and lower memory use.
+- **ASTRO BOT EU 01.019** (`PPSA21567`, v1.4.6) builds from the package on an external drive (exFAT/NTFS supported) and has its own [guide](docs/astrobot-eu-01019.md).
 - **SAROS** (Unreal Engine 5.5) builds with `nps5 build` and plays with a controller since v1.4.1, with a warm shader list since v1.4.2.
 - **Tooling for players**: `nps5 doctor`, `nps5 build`, `nps5 cache prepare`, `nps5 run --play`, `nps5 log`, `nps5 bug-report`, optional lossless game-folder compression, and per-Mac hardware presets. macOS 26 and macOS 27 are both checked (see [Requirements](#requirements)).
 - **Every release is checked** by unit tests, a repository privacy check (`scripts/check.sh`: no game data, secrets or personal paths), a key guard for our Metal shader rows, and a rehearsal of the player path from the dump on real hardware.
@@ -74,7 +76,7 @@ All numbers are measured, from [CHANGELOG.md](CHANGELOG.md) and the game notes, 
 
 What the settings do: MetalFX spatial upscaling renders the scene at 720p by default (menus and text stay sharp, edges look more jagged than native); the automatic render scale drops ASTRO BOT to 540p while frames take over 33 ms (about 6 % shorter frames in Sky Garden); real-time priority for the GPU threads (about -6 % frame time in an A/B/A); lossless depth compression kept. The v1.4.4 changes to our Metal shaders are per-shader timings (for example 0.88 to 0.90 of the time for two compute shaders on an M4 Pro and an M5 Pro), not frame-rate claims.
 
-**Shader cache.** The first start after installing or updating rebuilds the shader cache once behind a loading card. v1.4.4 measured from an empty cache: ASTRO BOT 17 min 37 s on an M5 Pro and 16 min 32 s on an M4 Pro laptop (with other work running); SAROS 9 min 46 s on an M5 Pro. Later starts are unchanged. Updating macOS keeps your shader history.
+**Shader cache.** The first start after installing or updating rebuilds the shader cache once behind a loading card. v1.4.4 measured from an empty cache: ASTRO BOT 17 min 37 s on an M5 Pro and 16 min 32 s on an M4 Pro laptop (with other work running); SAROS 9 min 46 s on an M5 Pro. v1.4.6, ASTRO BOT EU 01.019 with its larger list (3,542 pipelines): 36 min on an M5 Pro from an empty cache (2,164 s); a stopped prepare now continues where it stopped. Later starts are unchanged. Updating macOS keeps your shader history.
 
 ## How it fits together
 
@@ -97,7 +99,7 @@ One clone of this repository is all you fetch by hand. `scripts/fetch-components
 
 ## How to play
 
-From a fresh Mac to a running game. The steps are CPU only until the last one. The full commands, times and what was verified are in [BUILDING.md](BUILDING.md); this is the short path for ASTRO BOT.
+From a fresh Mac to a running game. The steps are CPU only until the last one. The full commands, times and what was verified are in [BUILDING.md](BUILDING.md); this is the short path for ASTRO BOT 01.007. For the EU package build 01.019 (`PPSA21567`) follow [its guide](docs/astrobot-eu-01019.md).
 
 1. **Install the tools** (once): Xcode or the Command Line Tools, Homebrew, and the `brew install` line from [BUILDING.md](BUILDING.md), step 0.
 2. **Get the project.** One clone, then one script that fetches and pins the three components:

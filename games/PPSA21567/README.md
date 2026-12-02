@@ -1,6 +1,6 @@
 # ASTRO BOT (`PPSA21567`)
 
-Game note for the EU package build of ASTRO BOT. No game data is here and none is accepted; you need your own dump
+Game note for the EU package build of ASTRO BOT. **To play it, start with the [player guide and bring-up record](../../docs/astrobot-eu-01019.md)** (build, prepare times, defaults, keys, save migration). No game data is here and none is accepted; you need your own dump
 ([CONTRIBUTING.md](../../CONTRIBUTING.md)). The same game's 01.007 build has its own profile,
 [PPSA21564](../PPSA21564/README.md); everything said there about the engine and the Kyty back end holds here too.
 
@@ -22,8 +22,8 @@ Game note for the EU package build of ASTRO BOT. No game data is here and none i
   `sce_sys/param.sfo` and `param.bin`); its `param.sfo` differs from an 01.007 one only in `TITLE_ID`. A PPSA21564 save
   copied in (only `TITLE_ID` rewritten, `memory.dat` untouched) loads: the game opened the player's hub and saved it
   back in its own format. The runtime does not check the title ID of a save, so no alias is needed.
-- **Stage:** S3 (boots, title, world map and levels render, saves load; shader list harvested), 2026-12-01, box 3
-  (Mac17,16, M5 Pro, macOS 27.0).
+- **Stage:** supported (preview) in v1.4.6: title, world map and levels render, saves load, the larger shader list ships
+  (0 live shader compiles in the release checks), 2026-12-01, box 3 (Mac17,16, M5 Pro, macOS 27.0).
 
 ## Carried over from PPSA21564
 
@@ -43,6 +43,7 @@ Game note for the EU package build of ASTRO BOT. No game data is here and none i
 
 | Issue | Where | Cause | State |
 |---|---|---|---|
+| Scenery keys 4-9 (`--scenery-keys on`, opt-in): no key event reached the handler in the one 01.019 playtest | all | not known: run scripts cannot press keys; the shipped key table is tested to cover what 01.007 covers | open: a real-key check (press, then enter the level again; a change shows only then) |
 | Soft-lock on the 6th catch in "Apes on the Loose": the ape bar stays stuck and the rescue animation does not play | `hero_ape_escape` | the same as in 01.007 ([PPSA21564](../PPSA21564/README.md), `levelfix`): the delay before the statue sequence (0.6 s) runs out before the rescue presentation at our frame rates | Fixed by the profile's `levelfix` row for the 01.019 level file (0.6 s -> 8.0 s; default on, `NPS5_LEVELFIX=0` turns it off). `nps5 run` writes the changed copy (a package-backed level file is read through `nps5-pkgfsd`) and logs `scenery: level fixes: hero_ape_escape: generated (fixed EnterDelay ...)`; another level-file version gets no overlay and one warning |
 
 Credit: the 01.019 code sites (non-tiled lighting, dynamic resolution, cloth, Havok contact, Garlic pool and

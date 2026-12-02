@@ -1712,6 +1712,7 @@ KYTY_PROFILE_LOADING	nativeps5		titles/kyty-preset.env
 KYTY_PROGRAM_CACHE	kyty		src/common/u59Preset.cpp
 KYTY_PROGRAM_CACHE	nativeps5		titles/kyty-preset.env
 KYTY_PROGRAM_CACHE_PATH	kyty		src/graphics/host_gpu/renderer/pipeline/pipelineCache.cpp
+KYTY_PROGRAM_CACHE_SAVE_ON_EXIT	kyty	default on; 0/off/false/no turns it off: window close, Cmd+Q and SIGTERM write the program cache's pending records (tmp + rename) before the driver cache	src/graphics/host_gpu/renderer/pipeline/exitProgramFlush.h
 KYTY_PROGRAM_CACHE_PATH	nativeps5		scripts/nps5lib/cache.py
 KYTY_PROGRAM_CACHE_SAVE	kyty		src/graphics/host_gpu/renderer/pipeline/pipelineCache.cpp
 KYTY_PROGRAM_CACHE_VERIFY	kyty		src/graphics/host_gpu/renderer/pipeline/pipelineCache.cpp
