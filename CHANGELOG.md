@@ -3,9 +3,12 @@
 Changes across the four repositories (this one, `nativeps5-recomp`, `nativeps5-kyty`, `nativeps5-anyps5`); the
 pinned commits are in [components.lock](components.lock).
 
-## Unreleased
+## v1.4.7
 
-- **ASTRO BOT (01.007 and EU 01.019): 32 Metal pair rows (14 shader texts) no longer ship.** They broke their own correctness rule when re-checked (laptop M4 re-validation of the v1.4.6 rows with recorded failures, or the failure recorded on their own GPU class); KosmicKrisp's own shaders are used for them. 11 listed pair keys leave each list; the 01.007 M4 prepare floor follows (188 -> 177 matched pairs, note printed by the shader gate).
+Patch release: only the two shader-list changes below. `nativeps5-recomp` and `nativeps5-kyty` stay at `v1.4.6`, `nativeps5-anyps5` at `v1.4.0` (components.lock unchanged); no rebuild of the translator, Kyty or KosmicKrisp is needed. The next `nps5 cache prepare` / `nps5 run` picks up the new lists.
+
+- **ASTRO BOT (01.007 and EU 01.019): 31 Metal pair rows (14 shader texts) no longer ship.** They broke their own correctness rule when re-checked (laptop M4 re-validation of the v1.4.6 rows with recorded failures, or the failure recorded on their own GPU class); KosmicKrisp's own shaders are used for them. 10 listed pair keys leave each list; the 01.007 M4 prepare floor follows (188 -> 177 matched pairs, an upper bound from the first pull of 32 rows / 11 keys; the note is printed by the shader gate on every run).
+- **One of the 32 rows first pulled is back under a new registered near-exact rule, `outprec:1d` (decision D122, USER "allow denormal-only").** It is `outprec:1` plus one exception: a 16- or 32-bit float output lane that differs by more than 1 stored unit still passes when both values are zero or denormal (below the smallest normal number of that format) and differ by at most that smallest normal. 8-bit / packed / integer targets, buffers, NaN and infinity are never covered. The row (M4 class only, the world map) differed only in such denormal lanes (about 3e-7 on values about 3e-5) on every recorded level input on the M4; its M5 and M6 rows stay pulled. Validator: `near.py` in the private validation tooling, with synthetic unit tests; the list test checks every row's rule against the registered rule list.
 
 ## v1.4.6
 

@@ -51,7 +51,7 @@ Details and causes: [ASTRO BOT known issues](games/PPSA21564/README.md#known-iss
 
 ## Where the project is
 
-The latest release is **v1.4.6** (see [CHANGELOG.md](CHANGELOG.md) for every release). It is still a preview for people who are comfortable building from source and reading logs, but it is well past a proof of concept:
+The latest release is **v1.4.7** (see [CHANGELOG.md](CHANGELOG.md) for every release). It is still a preview for people who are comfortable building from source and reading logs, but it is well past a proof of concept:
 
 - **ASTRO BOT** is the reference title. The title screen, the world map and every level tried show a correct picture and play with a controller (DualSense haptics and motion included). Releases since v1.0 added physics that holds up at lower frame rates, an automatic 720p / 540p render scale, game speed that tracks real time (98 % in the Sky Garden check), our own verified Metal shaders for a large part of the game (hundreds of graphics and compute rows, chosen per GPU class: M4, M5 and M6 family), a warm shader list so first visits stutter less, and lower memory use.
 - **ASTRO BOT EU 01.019** (`PPSA21567`, v1.4.6) builds from the package on an external drive (exFAT/NTFS supported) and has its own [guide](docs/astrobot-eu-01019.md).
