@@ -325,6 +325,20 @@ class TestRange(Base):
         self.assertIn("%s:eboot.bin" % m[9][:10], self.r.fails("history"))
         self.assertEqual(self.r.fails("range", "%s..%s" % (m[9], m[10])), "")
 
+    def test_submodule_turned_into_an_absolute_symlink_fails_in_a_range(self):
+        """v1.4.6 RC: a local build had replaced 14 submodules by symlinks to an absolute path and a format commit took them in
+        (mode 160000 -> 120000). The push range must fail on it, and on a relative link that leaves the repository."""
+        tgt = (HOME + "/ws/3rdparty/lib").encode()
+        s = b"commit refs/heads/s\nmark :1\ncommitter T <t@example.invalid> 1 +0000\ndata 1\nc\nM 160000 %s 3rdparty/lib\nM 100644 inline a.sh\ndata 3\nls\n\n" % (b"1" * 40)
+        s += b"commit refs/heads/s\nmark :2\ncommitter T <t@example.invalid> 2 +0000\ndata 1\nc\nfrom :1\nM 120000 inline 3rdparty/lib\ndata %d\n%s\n" % (len(tgt), tgt)
+        s += b"M 120000 inline up\ndata 9\n../../out\n\n"
+        git(self.r.d, "fast-import", "--quiet", "--export-marks=marks2", data=s)
+        with open(os.path.join(self.r.d, "marks2")) as f:
+            m = {int(l.split()[0][1:]): l.split()[1] for l in f}
+        out = self.r.fails("range", "%s..%s" % (m[1], m[2]))
+        self.assertIn("%s:3rdparty/lib: symbolic link to %r leaves the repository" % (m[2][:10], tgt.decode()), out)
+        self.assertIn("%s:up: symbolic link" % m[2][:10], out)
+
     def test_bad_range_is_an_error_not_a_pass(self):
         with self.assertRaises(SystemExit) as e:
             self.r.check("range", "nosuchrev..HEAD")
