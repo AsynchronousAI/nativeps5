@@ -3,7 +3,7 @@
 
 `nps5 build` makes an AnyPS5-only .app: no Kyty library, none of the profile, preset or title environment that
 `nps5 run` composes. This tool composes that environment (scripts/nps5lib/run.py), checks it, and hands both to
-`nps5 build` (NPS5_KYTY_GPU_LIB, NPS5_LAUNCH_ENV_FILE: ps5recomp pkg/pack), which bundles the library and writes
+`nps5 build` (NPS5_BUILD_KYTY_LIB, NPS5_LAUNCH_ENV_FILE: ps5recomp pkg/pack), which bundles the library and writes
 launch.env. Afterwards it adds the title's small support files to Contents/Resources, seeds the prepared
 shader caches into the support folder, and signs the bundle last, so `codesign --verify --strict` passes.
 
@@ -21,6 +21,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -54,9 +55,12 @@ BUILD_WRITES = {
 # Point outside the .app on purpose (the dump, read-only); everything else must be inside it or in ${SUPPORT}.
 ABSOLUTE_ALLOWED = {"NPS5_APP0_DIR", "PS4_APP_DIR", "KYTY_PIPELINE_LIST_EXE"}
 
-SYSTEM_PREFIXES = ("/usr/", "/bin/", "/sbin/", "/System/", "/Library/", "/dev/", "/private/var/", "/var/")
+# /var and /private/var are not here: per-user temporary folders (/var/folders/...) live there and differ per machine.
+SYSTEM_PREFIXES = ("/usr/", "/bin/", "/sbin/", "/System/", "/Library/", "/dev/")
 
-# Prepared caches: variable -> copied into ${SUPPORT}/kyty-cache/<name> (seeded once, never overwritten).
+# Prepared caches: variable -> copied into ${SUPPORT}/kyty-cache/<fingerprint>/<name> (seeded once, never overwritten).
+# The folder is named by the fingerprint of the bundled Kyty library, so an update with new codegen starts from its own
+# seed instead of the old one (the old folder stays; nothing is deleted).
 CACHE_KEYS = (
     "KYTY_PROGRAM_CACHE_PATH", "KYTY_PIPELINE_JOURNAL_PATH", "KYTY_PIPELINE_KNOWN_PATH", "KYTY_PIPELINE_CACHE_PATH",
     "KYTY_SHADER_PRECOMPILE_PATH", "KK_PIPELINE_ARCHIVE_DIR", "KK_LIBCACHE_DIR", "KK_MSL_OVERRIDE_DIR",
@@ -76,9 +80,23 @@ def absolute_path(value: str) -> str:
     return ""
 
 
-def rewrite_env(env: dict[str, str]) -> tuple[dict[str, str], list[tuple[str, str]], list[tuple[str, str]]]:
+def kyty_fingerprint(lib: str) -> str:
+    """12 hex of the SHA-256 of the Kyty library that goes into the .app ("" when there is none): the key of the seed folder."""
+    if not lib or not os.path.isfile(lib):
+        return ""
+    h = hashlib.sha256()
+    with open(lib, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()[:12]
+
+
+def rewrite_env(
+    env: dict[str, str], fingerprint: str = ""
+) -> tuple[dict[str, str], list[tuple[str, str]], list[tuple[str, str]]]:
     """The environment for launch.env, the cache files to seed [(source, name)] and the support files for
     Resources [(source, name)]. Raises SystemExit naming every variable that keeps an absolute path."""
+    seed = (fingerprint + "/") if fingerprint else ""
     out: dict[str, str] = {}
     caches: list[tuple[str, str]] = []
     resources: list[tuple[str, str]] = []
@@ -89,7 +107,7 @@ def rewrite_env(env: dict[str, str]) -> tuple[dict[str, str], list[tuple[str, st
             resources.append((value, RESOURCE_KEYS[key]))
             out[key] = "${CONTENTS}/Resources/" + RESOURCE_KEYS[key]
         elif key in CACHE_KEYS and value:
-            name = os.path.basename(value.rstrip("/"))
+            name = seed + os.path.basename(value.rstrip("/"))
             caches.append((value, name))
             out[key] = "${SUPPORT}/kyty-cache/" + name
         elif key == "KYTY_FLIGHTREC_DIR":
@@ -109,6 +127,8 @@ def rewrite_env(env: dict[str, str]) -> tuple[dict[str, str], list[tuple[str, st
 def launch_env_text(env: dict[str, str]) -> str:
     lines = ["# composed by tools/pack_standalone_app.py"]
     lines += [f"{k}={env[k]}" for k in sorted(env)]
+    # a cache folder (KK_*_DIR) must exist when the app starts: the launcher creates it
+    lines += [f"NPS5_MKDIR={env[k]}" for k in sorted(env) if k in CACHE_KEYS and k.endswith("_DIR")]
     return "\n".join(lines) + "\n"
 
 
@@ -163,8 +183,8 @@ def pack(dump_dir: str, jobs: int) -> str:
         title_id = json.load(f)["titleId"]
 
     plan = _compose(title_id, environ)
-    env, caches, resources = rewrite_env(plan.env)
     kyty_lib = plan.env.get("NPS5_KYTY_GPU_LIB", "") if plan.gpu == "kyty" else ""
+    env, caches, resources = rewrite_env(plan.env, kyty_fingerprint(kyty_lib))
 
     support = os.path.join(environ.get("NPS5_HOME", os.path.expanduser("~/Library/Application Support/nativeps5")), title_id)
     apps_dir = os.path.join(environ["NPS5_SCRATCH"], "apps")
@@ -176,7 +196,7 @@ def pack(dump_dir: str, jobs: int) -> str:
             f.write(launch_env_text(env))
         build_env = dict(os.environ, NPS5_LAUNCH_ENV_FILE=env_file)
         if kyty_lib:
-            build_env["NPS5_KYTY_GPU_LIB"] = kyty_lib
+            build_env["NPS5_BUILD_KYTY_LIB"] = kyty_lib  # the opt-in of `nps5 build`; NPS5_KYTY_GPU_LIB (nps5-env.sh) does not switch it
         subprocess.run([NPS5_BIN, "build", dump_dir, "-o", apps_dir, "-j", str(jobs)], check=True, env=build_env)
 
     app = _find_app(apps_dir, title_id)
@@ -184,6 +204,8 @@ def pack(dump_dir: str, jobs: int) -> str:
     for src, name in resources:
         shutil.copy2(src, os.path.join(res, name))
     for src, name in caches:
+        if not os.path.exists(src):  # not produced yet (no prepared cache, or a journal only): the app creates it
+            continue
         _clone(src, os.path.join(support, "kyty-cache", name))
     for sub in ("kk-archive", "kk-libcache", "metal-shaders"):
         os.makedirs(os.path.join(support, "kyty-cache", sub), exist_ok=True)

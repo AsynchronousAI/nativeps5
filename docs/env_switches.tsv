@@ -2099,6 +2099,8 @@ NPS5_AVPLAYER_VT_FAIL_AT	ps5recomp		pkg/runtime/modules/libSceAvPlayer/avplayer_
 NPS5_AVPLAYER_VT_FORCE_SW	ps5recomp		pkg/runtime/modules/libSceAvPlayer/avplayer_vt.h
 NPS5_BREW_PREFIX	nativeps5		scripts/build.sh
 NPS5_BUILD_JOBS	nativeps5		nps5.conf.example
+NPS5_BUILD_KYTY_LIB	nativeps5	set by tools/pack_standalone_app.py for nps5 build: the kyty_gpu.dylib to bundle (NPS5_KYTY_GPU_LIB, exported in every shell, does not select it)	tools/pack_standalone_app.py
+NPS5_BUILD_KYTY_LIB	ps5recomp	nps5 build: copy this kyty_gpu.dylib into the .app (dependencies relocated to @rpath) and run the .app with NPS5_GPU=kyty; opt-in, set only by the packer	pkg/pack/launchenv.go
 NPS5_BUILD_QOS	nativeps5	utility, background or maintenance: run the metallib compilers under taskpolicy -c at that QoS (default plain nice 5)	scripts/kk-libcache-build.sh
 NPS5_CACHE_COMPRESS	nativeps5	`0` stops `nps5 cache prepare` from APFS-compressing the finished cache folder, `1` forces on; unset: asks on a terminal (default yes), no question without one (default ON since 2026-11-28)	scripts/nps5lib/cachezip.py
 NPS5_CACHE_COMPRESS_MIN_AGE	nativeps5		scripts/nps5lib/cachezip.py
@@ -2198,7 +2200,6 @@ NPS5_KYTY_EMULATE	ps5recomp	`1` (default) carries out a trapped load/store to an
 NPS5_KYTY_FAULT_LOG	ps5recomp	`=<n>` logs the slowest n faults with opcode and call stack	pkg/runtime/modules/libSceAnyPS5/nps5_kyty.c
 NPS5_KYTY_GPU_LIB	nativeps5	path of kyty_gpu.dylib when NPS5_GPU=kyty	scripts/build.sh
 NPS5_KYTY_GPU_LIB	ps5recomp	path of kyty_gpu.dylib when NPS5_GPU=kyty	pkg/runtime/modules/libSceAnyPS5/nps5_kyty.c
-NPS5_KYTY_GPU_LIB	ps5recomp	nps5 build: copy this kyty_gpu.dylib into the .app (dependencies relocated to @rpath) and run the .app with NPS5_GPU=kyty	pkg/pack/build.go
 NPS5_KYTY_LAZY_START	ps5recomp		pkg/runtime/modules/libSceAnyPS5/nps5_kyty.c
 NPS5_KYTY_NO_DRIVER_DMEM	ps5recomp		pkg/runtime/modules/libSceAnyPS5/nps5_kyty.c
 NPS5_KYTY_NO_SHUTDOWN	ps5recomp		pkg/runtime/modules/libSceAnyPS5/nps5_kyty.c
