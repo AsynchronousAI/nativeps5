@@ -119,6 +119,11 @@ env	KYTY_TEX_MIP_SKIP=2	gpu=kyty	v1.1.2: every Mac; large sampled textures start
 env	KYTY_BDA_PAGETABLE_MB=64	gpu=kyty	v1.1.2: GPU address table 512 -> 64 MB (covers the guest addresses ASTRO BOT uses)
 env	NPS5_KYTY_TRACE=0	gpu=kyty	no trace
 env	MallocLargeCache=0	gpu=kyty	memtrim019: libmalloc returns freed large blocks at once instead of caching them; hero_drake box 3 footprint -1.2..-1.4 GB at the same level second (Malloc Large 1.75 -> 0.55 GB), frame time and game speed unchanged (memtrim019-2026-12-02); laptop M4 Pro A-B-A footprint -0.35..-0.42 GB median, no >500 ms stall (memtrim019b-2026-12-02)
+# v1.4.7 (review of the RC smoke): the recomp profile's physics words reach only a double-clicked .app (its launch.env); `nps5 run` starts nps5-title
+# directly and carried neither, so the world clamp and every object dt clamp of the table above were off on the nps5 run path. Same words as
+# profiles/PPSA21567.json of recomp v1.4.7, the set every 01.019 USER playtest ran (bigset019, release_play_bigset019_9 hair confirmed).
+env	NPS5_PHYS_SUBSTEP_WORLD_CLAMP=1	-	Havok world step clamp, as the recomp profile (01.019 table): one world step per frame, dt <= 1/25 s
+env	NPS5_PHYS_DTCLAMP_OBJ=all,a4502f90,a4502150,a454d6f0,a454cb30,a451d4c0,a109bb60	-	object dt clamps: the named slots + six 01.019 auto slots (skin component pairs, hair attachment, model sub-update), as the recomp v1.4.7 profile
 env	KYTY_READ_FAULT_PUBLISHED_FRAME_BURST=48	gpu=kyty	hoover_beach read-fault stalls (~340 ms) 3-33/min -> 0-1.3/min (11 runs, 2026-11-17)
 env	KYTY_OCCLUSION_QUERY_DRAW_SKIP=1	gpu=kyty	skip query-only draws while occlusion results are synthetic
 env	NPS5_VFS_DIRCACHE=1	-	per-directory listing cache for case-insensitive file lookups

@@ -58,7 +58,8 @@ class AstroEUProfile(unittest.TestCase):
         self.assertEqual(e["ASTROHYBRID_CACHE_TITLE_ID"], EU)
 
     # rows measured on 01.019 only (box 3); 01.007 keeps its own set
-    EU_ONLY_ENV = {("MallocLargeCache=0", "gpu=kyty")}
+    EU_ONLY_ENV = {("MallocLargeCache=0", "gpu=kyty"), ("NPS5_PHYS_SUBSTEP_WORLD_CLAMP=1", "-"),
+                   ("NPS5_PHYS_DTCLAMP_OBJ=all,a4502f90,a4502150,a454d6f0,a454cb30,a451d4c0,a109bb60", "-")}
 
     def test_generic_env_rows_carried_over(self):
         def rows(tid):
@@ -81,6 +82,16 @@ class AstroEUProfile(unittest.TestCase):
         for f in os.listdir(os.path.join(game.REPO, "titles")):
             if f.endswith(".env"):
                 self.assertNotIn("MallocLargeCache", open(os.path.join(game.REPO, "titles", f)).read(), f)
+
+    def test_physics_words_on_the_nps5_run_path(self):
+        # v1.4.7: the recomp profile env reaches only the .app launcher, so the EU profile carries the same physics words for `nps5 run`
+        # (values as recomp v1.4.7 profiles/PPSA21567.json); 01.007 and every other title carry none (unchanged)
+        e = env(EU)
+        self.assertEqual(e["NPS5_PHYS_SUBSTEP_WORLD_CLAMP"], "1")
+        self.assertEqual(e["NPS5_PHYS_DTCLAMP_OBJ"], "all,a4502f90,a4502150,a454d6f0,a454cb30,a451d4c0,a109bb60")
+        for tid in sorted(os.listdir(os.path.join(game.REPO, "games"))):
+            if tid != EU and os.path.isfile(os.path.join(game.REPO, "games", tid, "game.tsv")):
+                self.assertFalse([k for k in env(tid) if k.startswith("NPS5_PHYS_")], tid)
 
     def test_no_rows_of_changed_level_files(self):
         p = prof(EU)
