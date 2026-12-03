@@ -302,6 +302,41 @@ class PresetFastFirstTests(unittest.TestCase):
                 self.assertNotIn("KYTY_PIPELINE_FAST_FIRST=1", open(f).read(), tid)
 
 
+class SarosMemoryBundleTests(unittest.TestCase):
+    """sarosmem 2026-12-03: SAROS (PPSA07631) carries the memory bundle measured on it (box 3, 150 s at a flat 16.4 GB under the
+    17408 MiB guard instead of the guard exit after the prologue movie); Kyty only, alias trim stays off (it crashed this title)."""
+    BUNDLE = {"MallocLargeCache": "0", "KYTY_TEXTURE_STAGING_MB": "64", "KYTY_TEXTURE_RESIDENT_TRIM": "1", "KYTY_TEX_MIP_SKIP": "2",
+              "KYTY_MEMTRIM_BIG_WIDTH": "2400"}
+
+    def compose(self, gpu):
+        p = game.Profile(os.path.join(game.REPO, "games", "PPSA07631"))
+        return {k: v for k, v, _ in game.compose_env(p, gpu=gpu)}
+
+    def test_bundle_on_kyty(self):
+        d = self.compose("kyty")
+        for k, v in self.BUNDLE.items():
+            self.assertEqual(d.get(k), v, k)
+        # MIP_SKIP is inert without the resident trim: they ship as a pair
+        self.assertEqual(d["KYTY_TEXTURE_RESIDENT_TRIM"], "1")
+        self.assertEqual(d["NPS5_SELF_MEM_LIMIT_MB"], "17408")   # the guard is not raised
+
+    def test_alias_trim_and_unsafe_memtrim_off(self):
+        d = self.compose("kyty")
+        self.assertNotIn("NPS5_KYTY_ALIAS_TRIM_MS", d)
+        self.assertNotIn("KYTY_BDA_PAGETABLE_MB", d)              # playbook row 183: unsafe on UE titles
+
+    def test_bundle_not_on_anyps5(self):
+        d = self.compose("anyps5")
+        for k in self.BUNDLE:
+            self.assertNotIn(k, d, k)
+
+    def test_bundle_words_registered(self):
+        reg = {l.split("\t")[0] for l in open(os.path.join(game.REPO, "docs", "env_switches.tsv")).read().splitlines()}
+        for k in self.BUNDLE:
+            if k != "MallocLargeCache":   # a libmalloc word, not one of ours
+                self.assertIn(k, reg, k)
+
+
 class SpartaCronosProfileTests(unittest.TestCase):
     """v1.4.5 ships Sons of Sparta (PPSA28997) and Cronos (PPSA24096): the entries parse, compose on the Kyty preset
     (the env_forbidden counter-heap timestamps are overridden) and keep fast-first off."""
