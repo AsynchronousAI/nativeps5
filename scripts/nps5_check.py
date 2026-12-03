@@ -80,7 +80,7 @@ PROFILE_FILES = {"README.md", "game.tsv", "patches.py", "bench.tsv", "validated.
                  "pipelines.kyplst", "pipelines.kyplst.verified", "pipelines.contrib.tsv", "scenes.tsv", "smoke.tsv",
                  "metal-shaders.tsv", "metal-shaders.tsv.verified", "metal-gfx-pairs.tsv", "metal-gfx-pairs.tsv.verified", "fast-math-deny.txt",
                  "metal-guests.tsv", "metal-digests.tsv", "override-guard.baseline", "promotions.tsv",
-                 "keyguard-account.tsv", "keyguard.record", "metal-expected.tsv", "pipelines.kyplst.ship"}
+                 "keyguard-account.tsv", "keyguard.record", "metal-expected.tsv", "pipelines.kyplst.ship", "harvestall-account.tsv"}
 # keyguard (scripts/nps5lib/keyguard.py): games/<id>/keyguard.record is the release gate's PASS "every shipped Metal row is reachable by the key
 # this stack produces", bound to the Kyty commit of components.lock, kosmickrisp/EXPECTED_TREE and the sha256 of the lists. A tree whose
 # record names another Kyty, KosmicKrisp tree or list is refused (the 2026-11-27 lesson: a code-generation change silently de-keyed 116 rows);
@@ -118,6 +118,19 @@ def check_keyguard_text(name, data):
         if len(bad) >= 3:
             break
     return bad
+
+
+# games/<id>/harvestall-account.tsv (v1.4.7): override guests the list has no shader for, accounted for the harvestall gate (hashes and words).
+HARVEST_ACCOUNT_RE = re.compile(rb"^(?:cs|fs|vs|deny)\t[0-9a-f]{16}\tabsent\t[^\t;{}]{8,240}$")
+
+
+def check_harvest_account(data):
+    """-> reasons a games/<id>/harvestall-account.tsv is refused: account lines of hashes and reason words, short comments."""
+    if b"\0" in data or len(data) > (64 << 10):
+        return ["a harvestall account is a short text file"]
+    bad = ["line %d is not a `cs|fs|vs|deny hash absent reason` line or a short comment" % n for n, l in enumerate(data.split(b"\n"), 1)
+           if l and not HARVEST_ACCOUNT_RE.match(l) and not (l.startswith(b"#") and len(l) <= 200 and not re.search(rb"[;{}]", l))]
+    return bad[:3]
 
 
 def keyguard_module():
@@ -694,6 +707,10 @@ class Check:
             for why in check_promotions_list(data):
                 F(f": {why}")
             return
+        if profile and profile.group(2) == "harvestall-account.tsv":
+            for why in check_harvest_account(data):
+                F(f": {why}")
+            return
         if profile and profile.group(2) in ("keyguard-account.tsv", "keyguard.record"):
             for why in check_keyguard_text(profile.group(2), data):
                 F(f": {why}")
@@ -816,6 +833,8 @@ def selftest():
     clean["games/PPSA00000/fast-math-deny.txt"] = b"# guest hashes\n" + b"0123456789abcdef\n" * 3             # v1.1.2 deny list: hashes only
     planted["games/PPSA00005/keyguard.record"] = b"# keyguard\nresult=PASS\nkyty=" + b"1" * 40 + b"\nkk_tree=" + b"2" * 40 + b"\n"   # a record for another Kyty / KosmicKrisp / list
     planted["games/PPSA00006/keyguard-account.tsv"] = b"format\tnps5-keyguard-account\t1\nfloat4 main0(float4 v) { return v; }\n"   # code in an accounting file
+    clean["games/PPSA00000/harvestall-account.tsv"] = b"# account\nfs\t0123456789abcdef\tabsent\trow of another build of the game\n"
+    planted["games/PPSA00007/harvestall-account.tsv"] = b"fs\t0123456789abcdef\tabsent\tfloat4 main0(float4 v) { return v; }\n"   # code in an account
     planted["games/PPSA00004/fast-math-deny.txt"] = b"0123456789abcdef\nfloat4 main0(float4 v) { return v; }\n"   # code in a deny list
     with tempfile.TemporaryDirectory() as d:
         git("init", "-q", cwd=d)

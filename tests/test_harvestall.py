@@ -77,6 +77,27 @@ class T(unittest.TestCase):
         self.assertEqual(len(H.override_gate(lst, guests, {0xcc})), 1)             # deny hash absent
         self.assertEqual(len(H.override_gate(lst, {("vs", 0xaa)}, set())), 1)      # compute is not a vertex shader
 
+    def test_gate_absent_account(self):
+        # rows carried from another build of the game (01.007 rows in the 01.019 lists): a guest the list has no shader for is accounted
+        # absent with a reason; the account goes stale when the list gains it, and FAILS when a program cache translated that guest
+        a = ident(h=0xaa)
+        lst = H.ListIndex([a], [])
+        guests, deny = {("cs", 0xaa), ("fs", 0xbb)}, {0xbb, 0xcc}
+        self.assertEqual(H.absent_guests(lst, guests, deny), {("fs", 0xbb), ("deny", 0xbb), ("deny", 0xcc)})
+        self.assertEqual(len(H.override_gate(lst, guests, deny)), 3)
+        acc, errs = H.parse_account("# c\nfs\t%016x\tabsent\t01.007 row\ndeny\t%016x\tabsent\tx\ndeny\t%016x\tabsent\ty\n" % (0xbb, 0xbb, 0xcc))
+        self.assertEqual(errs, [])
+        self.assertEqual(H.override_gate(lst, guests, deny, account=acc), [])
+        stale = dict(acc); stale[("cs", 0xaa)] = "in the list"
+        e = H.override_gate(lst, guests, deny, account=stale)
+        self.assertEqual(len(e), 1); self.assertIn("stale", e[0])
+        drawn = [("pb:x", {ident(stage=H.PIXEL, h=0xbb, statics=())}, set())]
+        e = H.override_gate(lst, guests, deny, drawn, acc)
+        self.assertTrue(any("translated it" in x for x in e), e)
+        for bad in ("fs\t%016x\tabsent\t\n" % 0xbb, "fs\t%016x\tmoved\twhy\n" % 0xbb, "xs\t%016x\tabsent\twhy\n" % 0xbb,
+                    "fs\tzz\tabsent\twhy\n", "fs\t%016x\tabsent\ta\nfs\t%016x\tabsent\tb\n" % (0xbb, 0xbb)):
+            self.assertEqual(len(H.parse_account(bad)[1]), 1, bad)
+
     def test_gate_program_variants(self):
         # an override guest hash with ANOTHER static variant that only programs.bin knows (the 38 of v1.4)
         a = ident(h=0xaa)

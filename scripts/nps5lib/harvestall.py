@@ -14,7 +14,12 @@ Commands (python3 -I scripts/nps5lib/harvestall.py ...):
     coverage LIST [--programs F...] [--journals F...]      programs / journal sources and permutations the list lacks (exit 1 when any)
     gate GAMEDIR [--programs F...]                         ovguard-style: every override guest hash (metal-guests.tsv, fast-math-deny.txt) is a
                                                            shader of the right stage in the list; with --programs also every program source with
-                                                           such a guest hash (all static variants) and every permutation of it is in the list
+                                                           such a guest hash (all static variants) and every permutation of it is in the list.
+                                                           GAMEDIR/harvestall-account.tsv (optional) accounts override guests the list has NO
+                                                           shader for (rows carried from another build of the game): <cs|fs|vs|deny> <hash> absent
+                                                           <reason>. An entry FAILS when the list has that shader (stale), when a --programs cache
+                                                           translated that guest (the game draws it), without a reason, or with another state.
+    propose GAMEDIR                                        print account lines for the guests the gate finds absent (reason to fill in)
 Exit: 0 ok, 1 gap, 2 usage / unreadable input."""
 import os, re, struct, subprocess, sys
 
@@ -304,16 +309,52 @@ def parse_deny(text):
     return {int(l.strip(), 16) for l in text.splitlines() if HEX16.match(l.strip())}
 
 
-def override_gate(lst, guests, deny, program_views=()):
-    """Errors (strings). guests: {(kind, hash)}, deny: {hash} (every kind), program_views: [(label, idents, perms)]."""
-    errs = []
+ACCOUNT_NAME = "harvestall-account.tsv"
+ACCOUNT_KINDS = set(STAGE_OF_KIND) | {"deny"}
+
+
+def parse_account(text):
+    """harvestall-account.tsv -> ({(kind, hash int): reason}, [format errors]). Lines: kind<TAB>hash<TAB>absent<TAB>reason; '#' comments."""
+    acc, errs = {}, []
+    for n, l in enumerate(text.splitlines(), 1):
+        if not l.strip() or l.startswith("#"):
+            continue
+        f = l.split("\t")
+        if len(f) < 4 or f[0] not in ACCOUNT_KINDS or not HEX16.match(f[1]) or f[2] != "absent" or not f[3].strip():
+            errs.append("account line %d: want <cs|fs|vs|deny> <16 hex> absent <reason>: %r" % (n, l[:80]))
+            continue
+        k = (f[0], int(f[1], 16))
+        if k in acc:
+            errs.append("account line %d: %s %s accounted twice" % (n, f[0], f[1]))
+        acc[k] = f[3].strip()
+    return acc, errs
+
+
+def absent_guests(lst, guests, deny):
+    """-> {(kind, hash)} of override guests (kind 'deny' for fast-math-deny lines) the list has no shader of the right stage for."""
     by = lst.hashes()
-    for kind, h in sorted(guests):
-        if not set(STAGE_OF_KIND[kind]) & by.get(h, set()):
-            errs.append("override guest %s %016x is not a %s shader of the list" % (kind, h, kind))
-    for h in sorted(deny):
-        if h not in by:
+    out = {(k, h) for k, h in guests if not set(STAGE_OF_KIND[k]) & by.get(h, set())}
+    return out | {("deny", h) for h in deny if h not in by}
+
+
+def override_gate(lst, guests, deny, program_views=(), account=None):
+    """Errors (strings). guests: {(kind, hash)}, deny: {hash} (every kind), program_views: [(label, idents, perms)],
+    account: {(kind, hash): reason} of guests accounted absent (another build's rows; never one the list has or a program cache translated)."""
+    errs, account = [], account or {}
+    absent = absent_guests(lst, guests, deny)
+    for kind, h in sorted(absent):
+        if (kind, h) in account:
+            continue
+        if kind == "deny":
             errs.append("fast-math-deny guest %016x is not in the list" % h)
+        else:
+            errs.append("override guest %s %016x is not a %s shader of the list" % (kind, h, kind))
+    seen = {i[1] for _, idents, _ in program_views for i in idents}
+    for (kind, h), why in sorted(account.items()):
+        if (kind, h) not in absent:
+            errs.append("account: %s %016x is accounted absent but the list has it (or it is no override guest): stale entry" % (kind, h))
+        elif h in seen:
+            errs.append("account: %s %016x is accounted absent but a program cache translated it (the game draws it): harvest it into the list" % (kind, h))
     wanted = {h for _, h in guests} | set(deny)
     for label, idents, perms in program_views:
         for i in sorted(idents):
@@ -375,19 +416,33 @@ def cmd_gate(argv):
     guests = parse_guests(_slurp(os.path.join(d, "metal-guests.tsv")))
     deny = parse_deny(_slurp(os.path.join(d, "fast-math-deny.txt")))
     views = _views(argv[1:])
-    errs = override_gate(lst, guests, deny, views)
+    account, aerrs = parse_account(_slurp(os.path.join(d, ACCOUNT_NAME)))
+    errs = aerrs + override_gate(lst, guests, deny, views, account)
     for e in errs:
         print("harvestall: %s: ERROR: %s" % (d, e))
-    print("harvestall: %s: %d override guests + %d deny hashes, %d program caches, %d errors" % (d, len(guests), len(deny), len(views), len(errs)))
+    print("harvestall: %s: %d override guests + %d deny hashes, %d accounted absent, %d program caches, %d errors" % (
+        d, len(guests), len(deny), len(account), len(views), len(errs)))
+    if account and not views:
+        print("harvestall: %s: note: no --programs cache given, so the absent accounts are checked against the list only" % d)
     return 1 if errs else 0
 
 
+def cmd_propose(argv):
+    d = argv[0]
+    lst = read_list(os.path.join(d, "pipelines.kyplst"))
+    guests = parse_guests(_slurp(os.path.join(d, "metal-guests.tsv")))
+    deny = parse_deny(_slurp(os.path.join(d, "fast-math-deny.txt")))
+    for kind, h in sorted(absent_guests(lst, guests, deny)):
+        print("%s\t%016x\tabsent\t<reason>" % (kind, h))
+    return 0
+
+
 def main(argv):
-    if len(argv) < 2 or argv[0] not in ("coverage", "gate"):
+    if len(argv) < 2 or argv[0] not in ("coverage", "gate", "propose"):
         print(__doc__)
         return 2
     try:
-        return {"coverage": cmd_coverage, "gate": cmd_gate}[argv[0]](argv[1:])
+        return {"coverage": cmd_coverage, "gate": cmd_gate, "propose": cmd_propose}[argv[0]](argv[1:])
     except (OSError, FormatError) as e:
         print("harvestall: %s" % e, file=sys.stderr)
         return 2
