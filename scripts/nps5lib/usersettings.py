@@ -9,6 +9,8 @@ Policy (`nps5 run`, before the game starts):
 - a key the file already has in that section is never changed: the player's own value wins (keys compare without case, as the
   engine's ini reader does); only absent keys are added. Every other line of the file is kept as it is;
 - no file: it is created with the section and the keys; no section: the section is appended with the keys;
+- the file keeps its encoding (UTF-8, or UTF-8 / UTF-16 LE / BE with a byte-order mark); a file whose encoding cannot be told
+  (NUL bytes without a mark) is left as it is, with one warning;
 - an existing file is copied to <file>.bak-nps5 before the first edit (an existing .bak-nps5 is kept: it is the first original);
 - NPS5_USERSETTINGS=0 (environment or --env) turns it off; no row = nothing happens for the title;
 - no /download0 for this run (no NPS5_USERDATA_DIR: titles USERDATA or --save not set) = nothing is written, one warning.
@@ -59,7 +61,7 @@ def ensure(path, section, kv, backup=True):
         out.update(state="created", added=[k for k, _ in kv]); return out
     with open(path, "rb") as f:
         raw = f.read()
-    text = raw.decode("utf-8-sig") if raw.startswith(b"\xef\xbb\xbf") else raw.decode("utf-8", "surrogateescape")
+    mark, codec, text = decode(raw)
     nl = "\r\n" if "\r\n" in text else "\n"
     lines = text.split(nl)
     if lines and lines[-1] == "": lines = lines[:-1]
@@ -94,15 +96,35 @@ def ensure(path, section, kv, backup=True):
         if not os.path.exists(b): shutil.copy2(path, b)
         out["backup"] = b
     body = nl.join(lines) + nl
-    _write(path, ("﻿" if raw.startswith(b"\xef\xbb\xbf") else "") + body, raw_surrogates=True)
+    _write_bytes(path, mark + body.encode(codec, "surrogateescape" if codec == "utf-8" else "strict"))
     out.update(state="edited", added=[k for k, _ in missing]); return out
 
 
-def _write(path, text, raw_surrogates=False):
+# byte-order marks the file keeps: (mark, codec of the text after it). An engine may keep its ini files as UTF-16 with a mark.
+MARKS = ((b"\xef\xbb\xbf", "utf-8"), (b"\xff\xfe", "utf-16-le"), (b"\xfe\xff", "utf-16-be"))
+
+
+def decode(raw):
+    """-> (mark, codec, text) of a settings file, so an edit writes it back in its own encoding. UTF-8 without a mark keeps
+    undecodable bytes as they are. Raises UnicodeError for a file whose encoding cannot be told (NUL bytes without a mark,
+    e.g. UTF-16 without one): such a file is never touched."""
+    for mark, codec in MARKS:
+        if raw.startswith(mark):
+            return mark, codec, raw[len(mark):].decode(codec)
+    if b"\x00" in raw:
+        raise UnicodeError("unknown text encoding (NUL bytes without a byte-order mark): file left as it is")
+    return b"", "utf-8", raw.decode("utf-8", "surrogateescape")
+
+
+def _write_bytes(path, data):
     tmp = path + ".nps5-new"
     with open(tmp, "wb") as f:
-        f.write(text.encode("utf-8", "surrogateescape" if raw_surrogates else "strict"))
+        f.write(data)
     os.replace(tmp, path)
+
+
+def _write(path, text):
+    _write_bytes(path, text.encode("utf-8"))
 
 
 def plan_rows(rows, env, environ):

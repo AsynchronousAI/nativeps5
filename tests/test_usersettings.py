@@ -86,6 +86,48 @@ class Ensure(unittest.TestCase):
         self.assertEqual(us.ensure(self.f, "Groups", KV)["state"], "unchanged"); self.assertEqual(self.read(), first)
 
 
+class Encodings(unittest.TestCase):
+    """revfix 2026-12-03: an engine may keep its settings file as UTF-16 (with a byte-order mark). The file must stay in its own
+    encoding when keys are added, and a file whose encoding cannot be told (NUL bytes, no mark) is never touched."""
+    def setUp(self):
+        self.d = tempfile.mkdtemp(); self.f = os.path.join(self.d, "settings.ini")
+
+    def put(self, data):
+        open(self.f, "wb").write(data)
+
+    def get(self):
+        return open(self.f, "rb").read()
+
+    def test_utf16le_with_mark_stays_utf16le(self):
+        orig = b"\xff\xfe" + "[Other]\r\nName=José\r\n[Groups]\r\nsg.ShadowQuality=3\r\n".encode("utf-16-le")
+        self.put(orig)
+        r = us.ensure(self.f, "Groups", KV)
+        self.assertEqual(r["state"], "edited"); self.assertEqual(r["added"], ["sg.TextureQuality"])
+        self.assertEqual(r["kept"], [("sg.ShadowQuality", "3")])
+        self.assertEqual(self.get(), b"\xff\xfe" + "[Other]\r\nName=José\r\n[Groups]\r\nsg.ShadowQuality=3\r\nsg.TextureQuality=0\r\n"
+                         .encode("utf-16-le"))
+        self.assertEqual(open(self.f + us.BACKUP_SUFFIX, "rb").read(), orig)
+
+    def test_utf16be_with_mark_stays_utf16be(self):
+        self.put(b"\xfe\xff" + "[Groups]\nX=1\n".encode("utf-16-be"))
+        us.ensure(self.f, "Groups", KV)
+        self.assertEqual(self.get(), b"\xfe\xff" + "[Groups]\nX=1\nsg.ShadowQuality=0\nsg.TextureQuality=0\n".encode("utf-16-be"))
+
+    def test_utf16_player_values_seen(self):
+        self.put(b"\xff\xfe" + "[Groups]\nsg.ShadowQuality=2\nsg.TextureQuality=1\n".encode("utf-16-le"))
+        before = self.get()
+        self.assertEqual(us.ensure(self.f, "Groups", KV)["state"], "unchanged")
+        self.assertEqual(self.get(), before)
+
+    def test_unknown_encoding_is_not_touched(self):
+        orig = "[Groups]\nX=1\n".encode("utf-16-le")              # no byte-order mark: NUL bytes, encoding unknown
+        self.put(orig)
+        lines = us.apply([(self.f, "Groups", KV, "")])
+        self.assertTrue(lines[0].startswith("WARNING: usersettings:"), lines)
+        self.assertEqual(self.get(), orig)
+        self.assertFalse(os.path.exists(self.f + us.BACKUP_SUFFIX))
+
+
 class Rows(unittest.TestCase):
     def test_parse(self):
         self.assertEqual(us.parse_row(ROW), ("saved/cfg/settings.ini", "Groups", KV, "fixture"))
