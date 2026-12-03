@@ -1,0 +1,3 @@
+# name, args, pad, until, secs, save, description. See games/README.md. Pad: `-`, a file in pad/, or an inline `ms:action;...` script.
+title	-	-	scene:title_new	60	new	Title screen
+level:*	-skipIntro -lvl {name}	-	scene:{name}	150	new	Any level by its folder name under data/prein/levels (the game's own -lvl argument)
