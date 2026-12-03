@@ -1,6 +1,6 @@
 title_id	PPSA01325
 name	ASTRO's PLAYROOM
-build	01.905.000	eboot=8572cc581114dd71	size=73111102
+build	01.905.000	eboot=8572cc581114dd71	canon=a986cb5e86cee8eb	size=73111102
 package	01.905.000
 stage	S0
 gpu	kyty

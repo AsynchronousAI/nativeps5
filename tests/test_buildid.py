@@ -272,7 +272,7 @@ class Rows(unittest.TestCase):
                 self.assertRegex(eb, r"^[0-9a-f]{16}$")
                 if cn:
                     seen += 1; self.assertRegex(cn, r"^[0-9a-f]{16}$"); self.assertNotEqual(cn, eb)
-        self.assertGreaterEqual(seen, 4)
+        self.assertGreaterEqual(seen, 5)
 
     def test_cache_and_env_conditions_stay_keyed_on_the_row(self):
         # compose_env's build= conditions and resolve_build see the row's eboot=, never a local file's hash
