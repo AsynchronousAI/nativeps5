@@ -51,7 +51,8 @@ PLAY_CAP_S = 7200                                 # --play: an interactive sessi
 NAME_RE = r"[A-Za-z0-9_][A-Za-z0-9_.+:-]*"       # a tag, a save name, a relative work dir: one path component, never .. or a path
 RUN_JSON_KEYS = ("schema", "title", "tag", "class", "gpu", "scene", "until", "secs", "arm", "build", "lineage", "patches",
                  "binary", "components", "env", "machine", "command", "timings", "rc", "verdict", "logs", "warnings")
-TITLES_KEYS = ("BIN", "BIN_DIR", "APP0", "GPU", "ENV", "KK", "LIBS", "KYTY_LIB", "WORKDIR", "USERDATA", "DUMP_VERIFY")
+TITLES_KEYS = ("BIN", "BIN_DIR", "APP0", "GPU", "ENV", "KK", "LIBS", "KYTY_LIB", "WORKDIR", "USERDATA", "DUMP_VERIFY",
+               "PKG", "PKGFSD", "PKG_CACHE_DIR")      # the last three: APP0 is a package stub tree (pkgsource.py)
 BASE_WORDS = ("NPS5_AUDIO_NULL=1", "PS4_RECOMP_HEADLESS=1", "PS4_NO_DIALOGS=1", "PS4_LANG=en")
 PROFILE_BAN = ("APS5_PROFILE_PASSES", "APS5_PROFILE_GPU")      # plus KYTY_EOP_TIMESTAMPS=gpu
 
@@ -79,6 +80,11 @@ def _logsummary():
 
 def _scenery():
     spec = importlib.util.spec_from_file_location("nps5_scenery", os.path.join(HERE, "scenery.py"))
+    m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m); return m
+
+
+def _pkgsource():
+    spec = importlib.util.spec_from_file_location("nps5_pkgsource", os.path.join(HERE, "pkgsource.py"))
     m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m); return m
 
 
@@ -169,6 +175,7 @@ class Plan:
         self.env = {}; self.layers = {}; self.order = []; self.warnings = []
         self.metal_launch = ""                 # non-empty: this start runs WITHOUT our Metal shaders (why); recorded in run.json
         self.live = None                       # (scenery.Live, state file) when the scenery keys are on
+        self.source = None                     # pkgsource.source_of: folder or package (set by compose)
     def put(self, k, v, layer):
         if k not in self.env:
             self.order.append(k)
@@ -631,7 +638,9 @@ def compose(tid, opts, environ=None, g=None):
     deny = os.path.join(p.dir, DENY_LIST_NAME)
     if gpu == "kyty" and os.path.isfile(deny) and "KYTY_FAST_MATH_DENY" not in plan.env:
         plan.put("KYTY_FAST_MATH_DENY", deny, "profile")
-    # 3. titles/<id>.env ENV
+    # 3. titles/<id>.env: PKG/PKGFSD/PKG_CACHE_DIR (the package words, pkgsource.py), then ENV (wins over them)
+    for k, v in _pkgsource().titles_words(titles):
+        plan.put(k, v, "titles")
     for w in shlex.split(titles.get("ENV", "")):
         k, eq, v = w.partition("=")
         if not eq:
@@ -678,6 +687,13 @@ def compose(tid, opts, environ=None, g=None):
     scenery_overlay(plan, p, opts, environ, scratch, titles.get("APP0") or "", bool(opts.get("dry")), gpu)
     # checks and binary
     check_final(g, p, plan, secs, environ, gpu)
+    # where the files come from: the folder, or the package when NPS5_PKG + NPS5_PKGFSD are in the final environment (the runtime's rule)
+    ps = _pkgsource()
+    plan.source = ps.source_of(plan.env, titles.get("APP0") or "")
+    if plan.source["mode"] == "pkg" or plan.source["problems"]:
+        plan.warnings.append(ps.describe(plan.source, plan.env))
+    plan.warnings += ["app0 source: " + n for n in plan.source["notes"]]
+    plan.warnings += ["app0 source: REFUSED at start: " + w for w in plan.source["problems"]]
     plan.tid, plan.tag, plan.cls, plan.gpu, plan.scene, plan.secs, plan.until = tid, tag, cls, gpu, scene, secs, until
     plan.workdir, plan.run_dir = wd, run_dir
     plan.args = shlex.split((row or {}).get("args", "") if (row or {}).get("args", "-") != "-" else "")
@@ -1381,6 +1397,11 @@ def execute(plan, opts, environ, queue_factory=Queue, popen=subprocess.Popen, ha
               "copied in fails at start with \"Vulkan Portability lacks VK_KHR_surface\"" % (why, plan.tid), file=sys.stderr); return 2
     if not os.path.isdir(plan.titles.get("APP0", "")):
         print("nps5 run: APP0 %r is not a folder (set it in %s)" % (plan.titles.get("APP0"), plan.titles_path), file=sys.stderr); return 2
+    src = getattr(plan, "source", None) or _pkgsource().source_of(plan.env, plan.titles.get("APP0", ""))
+    if src["problems"]:
+        for why in src["problems"]:
+            print("nps5 run: %s (%s)" % (why, plan.titles_path), file=sys.stderr)
+        return 2
     tmo = shutil.which("gtimeout") or shutil.which("timeout")
     if not tmo:
         print("nps5 run: needs gtimeout (brew install coreutils)", file=sys.stderr); return 2
