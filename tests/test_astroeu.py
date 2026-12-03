@@ -73,6 +73,15 @@ class AstroEUProfile(unittest.TestCase):
         self.assertTrue(self.EU_ONLY_ENV <= {(r[0], r[1] if len(r) > 1 else "-") for r in prof(EU).get("env")})
         self.assertEqual(prof(JP).get("env_forbidden"), prof(EU).get("env_forbidden"))
 
+    def test_malloc_large_cache_is_astro_eu_profile_only(self):
+        # v1.4.7: measured on 01.019 only (box 3 + laptop); SAROS and the other titles were not A/B-ed, so no other profile or preset sets it
+        for tid in sorted(os.listdir(os.path.join(game.REPO, "games"))):
+            if tid != EU and os.path.isfile(os.path.join(game.REPO, "games", tid, "game.tsv")):
+                self.assertNotIn("MallocLargeCache", env(tid), tid)
+        for f in os.listdir(os.path.join(game.REPO, "titles")):
+            if f.endswith(".env"):
+                self.assertNotIn("MallocLargeCache", open(os.path.join(game.REPO, "titles", f)).read(), f)
+
     def test_no_rows_of_changed_level_files(self):
         p = prof(EU)
         rows = p.get("scenery") + p.get("levelfix")
