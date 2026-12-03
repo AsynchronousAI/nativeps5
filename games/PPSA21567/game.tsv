@@ -8,7 +8,7 @@ title_id	PPSA21567
 name	ASTRO BOT
 engine	Team Asobi in-house (not Unreal); video through libSceAvPlayer; tbb worker pool
 graphics	AGC; compute-heavy (tiled lighting megakernels), mesh shaders, own temporal upscaler
-build	01.019	eboot=869427fee21bcf26	size=259315287
+build	01.019	eboot=869427fee21bcf26	canon=7e7f16a8ad09a7bc	size=259315287
 package	01.019
 stage	S3
 

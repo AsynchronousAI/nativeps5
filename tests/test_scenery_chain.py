@@ -68,7 +68,7 @@ class Chain(L.Base):
         with open(os.path.join(self.d, "titles", "PPSA00001.env"), "w") as f: f.write('APP0="%s"\nBIN=%s\n' % (self.app0, self.bin))
         self.saved = (run.preflight, run.verify_binary, run.components, run.shutil.which)
         run.preflight = lambda plan: ([], [])
-        run.verify_binary = lambda g, p, sel, environ, patchmod=None: dict(build="01.001", build_id="0123456789abcdef", sidecar=None, patches_applied=[], notes=[])
+        run.verify_binary = lambda g, p, sel, environ, patchmod=None, plan=None: dict(build="01.001", build_id="0123456789abcdef", sidecar=None, patches_applied=[], notes=[])
         run.components = lambda plan: dict(public=None, ps5recomp="r", anyps5="a", kk="k", kyty="y")
         run.shutil.which = lambda n: "/usr/bin/true"
         self.env.update(NPS5_WATCH="0", NPS5_ALLOW_MISSING_HOST_LIBS="1", NPS5_LOADED_CHECK="0")

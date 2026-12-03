@@ -107,10 +107,17 @@ class Profile:
         return "\t".join(v[0]) if v else default
 
     def builds(self):
+        return [(v, eb) for v, eb, _c in self.build_rows()]
+
+    def build_rows(self):
+        """[(version, eboot=, canon=)]: eboot= is the whole-file hash of one form of the eboot, canon= the canonical build ID
+        (scripts/nps5lib/buildid.py: the same for the SELF, the fake-signed SELF and the unwrapped ELF of one build), or ''."""
         out = []
         for c in self.get("build"):
-            eb = next((w[6:] for w in " ".join(c[1:]).split() if w.startswith("eboot=")), "")
-            out.append((c[0].split()[0] if c and c[0].split() else "", eb))
+            w = " ".join(c[1:]).split()
+            eb = next((x[6:] for x in w if x.startswith("eboot=")), "")
+            cn = next((x[6:] for x in w if x.startswith("canon=")), "")
+            out.append((c[0].split()[0] if c and c[0].split() else "", eb, cn))
         return out
 
     def optfile(self, name):
@@ -148,6 +155,8 @@ def v_build(v, a):
     for x in w[1:]:
         if x.startswith("size=") and not re.fullmatch(r"size=\d+", x): return "size= must be decimal"
         if x.startswith("sdk=") and not re.fullmatch(r"sdk=(0x)?[0-9a-fA-F]+", x): return "sdk= must be hex"
+        if x.startswith("canon=") and not re.fullmatch(r"canon=[0-9a-f]{16}", x): return "canon= must be 16 lowercase hex (scripts/nps5lib/buildid.py)"
+    if len([x for x in w[1:] if x.startswith("canon=")]) > 1: return "at most one canon= word"
 def v_lineage(v, a):
     w = " ".join(v).split()
     if not w or not re.fullmatch(r"[A-Za-z0-9_.+-]+", w[0]): return "lineage name expected"
@@ -339,6 +348,8 @@ def check_profile(p, schema):
     if pk and builds and pk not in [b[0] for b in builds]:
         E("game.tsv", None, "package %s is not a build row (%s)" % (pk, ", ".join(b[0] for b in builds)))
     if len({b[0] for b in builds}) != len(builds): E("game.tsv", None, "duplicate build version")
+    cns = [c for _v, _e, c in p.build_rows() if c]
+    if len(set(cns)) != len(cns): E("game.tsv", None, "two build rows share one canon= (one build, one row)")
     # forbidden env hit by the profile's own rows
     forb = [c[0] for c in p.get("env_forbidden") if c]
     for n, c in p.rows:
@@ -480,8 +491,8 @@ def resolve_build(p, want):
         for ver, eb in b:
             if ver == pk: return ver, eb
         return b[0] if b else ("", "")
-    for ver, eb in b:
-        if ver == want or ver.startswith(want) or (eb and eb.startswith(want)): return ver, eb
+    for ver, eb, cn in p.build_rows():
+        if ver == want or ver.startswith(want) or (eb and eb.startswith(want)) or (cn and cn.startswith(want)): return ver, eb
     raise Err("build %s is not a build row of %s (%s)" % (want, p.id, ", ".join(v for v, _ in b)))
 
 

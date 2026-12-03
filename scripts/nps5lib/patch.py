@@ -116,6 +116,15 @@ class MachO:
                 out[n] = value
         return out
 
+    def cstring(self, name, limit=4096):
+        """The NUL-terminated string a defined symbol points at (e.g. _nps5_input_path), or None."""
+        sym = self.symbols([name]).get(name)
+        if sym is None:
+            return None
+        o = self.fileoff(sym, 1)
+        end = self.m.find(b"\0", o, o + limit)
+        return bytes(self.m[o:end if end >= 0 else o + limit]).decode("utf-8", "replace") or None
+
     def build_id(self):
         sym = self.symbols([BUILD_SYMBOL]).get(BUILD_SYMBOL)
         if sym is None:

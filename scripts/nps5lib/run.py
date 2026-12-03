@@ -51,7 +51,7 @@ PLAY_CAP_S = 7200                                 # --play: an interactive sessi
 NAME_RE = r"[A-Za-z0-9_][A-Za-z0-9_.+:-]*"       # a tag, a save name, a relative work dir: one path component, never .. or a path
 RUN_JSON_KEYS = ("schema", "title", "tag", "class", "gpu", "scene", "until", "secs", "arm", "build", "lineage", "patches",
                  "binary", "components", "env", "machine", "command", "timings", "rc", "verdict", "logs", "warnings")
-TITLES_KEYS = ("BIN", "BIN_DIR", "APP0", "GPU", "ENV", "KK", "LIBS", "KYTY_LIB", "WORKDIR", "USERDATA", "DUMP_VERIFY",
+TITLES_KEYS = ("BIN", "BIN_DIR", "GAME", "APP0", "GPU", "ENV", "KK", "LIBS", "KYTY_LIB", "WORKDIR", "USERDATA", "DUMP_VERIFY",
                "PKG", "PKGFSD", "PKG_CACHE_DIR")      # the last three: APP0 is a package stub tree (pkgsource.py)
 BASE_WORDS = ("NPS5_AUDIO_NULL=1", "PS4_RECOMP_HEADLESS=1", "PS4_NO_DIALOGS=1", "PS4_LANG=en")
 PROFILE_BAN = ("APS5_PROFILE_PASSES", "APS5_PROFILE_GPU")      # plus KYTY_EOP_TIMESTAMPS=gpu
@@ -85,6 +85,11 @@ def _scenery():
 
 def _pkgsource():
     spec = importlib.util.spec_from_file_location("nps5_pkgsource", os.path.join(HERE, "pkgsource.py"))
+    m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m); return m
+
+
+def _buildid():
+    spec = importlib.util.spec_from_file_location("nps5_buildid", os.path.join(HERE, "buildid.py"))
     m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m); return m
 
 
@@ -176,6 +181,7 @@ class Plan:
         self.metal_launch = ""                 # non-empty: this start runs WITHOUT our Metal shaders (why); recorded in run.json
         self.live = None                       # (scenery.Live, state file) when the scenery keys are on
         self.source = None                     # pkgsource.source_of: folder or package (set by compose)
+        self.game = None                       # pkgsource.detect: what titles GAME/APP0 points at (folder, stub tree, package)
     def put(self, k, v, layer):
         if k not in self.env:
             self.order.append(k)
@@ -321,26 +327,94 @@ def select_binary(g, p, titles, arm, bin_opt, patch_opt, environ, build_dry=True
                 state="ready" if os.path.isfile(out) else ("build" if os.path.isfile(src) else "missing"))
 
 
-def verify_binary(g, p, sel, environ, patchmod=None):
+def eboot_sources(mo, plan, pm=None):
+    """Where the eboot the binary was translated from may be: [(label, key-or-None, opener)] (the plan's APP0 eboot.bin, the
+    path the translator recorded, the package's eboot.bin through the helper). Nothing is opened here."""
+    out, seen = [], set()
+    paths = []
+    if plan is not None and plan.titles.get("APP0"):
+        paths.append(("your dump", os.path.join(plan.titles["APP0"], "eboot.bin")))
+    try:
+        ip = mo.cstring("_nps5_input_path") if hasattr(mo, "cstring") else None
+    except Exception:
+        ip = None
+    if ip:
+        paths.append(("the translated file", ip))
+    bid = _buildid()
+    for label, pth in paths:
+        rp = os.path.realpath(pth)
+        if rp in seen or not os.path.isfile(rp):
+            continue
+        seen.add(rp)
+        out.append((label, bid.file_key(rp), (lambda q=rp: bid.FileReader(q))))
+    env = plan.env if plan is not None else {}
+    pkg, helper = env.get("NPS5_PKG", ""), env.get("NPS5_PKGFSD", "")
+    if pkg and helper and os.path.isfile(pkg) and os.access(helper, os.X_OK):
+        st = os.stat(pkg)
+        ps = _pkgsource()
+        out.append(("your package", "pkg:%s:%d:%d:eboot.bin" % (os.path.abspath(pkg), st.st_size, st.st_mtime_ns),
+                    lambda: ps.PkgReader(ps.PkgClient(helper, pkg, env.get("NPS5_PKG_CACHE_DIR") or None), "eboot.bin", own=True)))
+    return out
+
+
+def canonical_build(p, mo, sha, plan, environ):
+    """The build row of a binary whose embedded (whole-file) ID is no row: find the eboot it was translated from (its
+    whole-file SHA-256 must equal the embedded one), take that file's canonical build ID (buildid.py) and match canon=.
+    -> (version, canon16, label) or (None, None, why)."""
+    rows = p.build_rows()
+    if not any(c for _v, _e, c in rows):
+        return None, None, "no build row of %s has a canon= ID" % p.id
+    bid = _buildid()
+    cache = os.path.join(environ.get("NPS5_SCRATCH", ""), "buildid") if environ.get("NPS5_SCRATCH") else None
+    tried = []
+    for label, key, opener in eboot_sources(mo, plan):
+        try:
+            info = bid.identify_cached(key, opener, cache)
+        except (OSError, ValueError) as e:
+            tried.append("%s: %s" % (label, e)); continue
+        if sha not in (info.get("sha256"), info.get("unwrap_sha256")):
+            tried.append("%s is another file (%s)" % (label, (info.get("sha256") or "?")[:16])); continue
+        if sha != info.get("sha256"):
+            label += " (the binary was translated from its unwrapped ELF)"
+        if not info.get("canon"):
+            return None, None, "%s: %s" % (label, info.get("problem") or "no canonical ID")
+        ver, _how = bid.match_rows(rows, canon=info["canon"])
+        if ver:
+            return ver, info["canon"][:16], label
+        return None, info["canon"][:16], "%s is build %s (canonical), which is no build row" % (label, info["canon"][:16])
+    return None, None, "; ".join(tried) or "the eboot it was translated from is not found (titles GAME/APP0)"
+
+
+def verify_binary(g, p, sel, environ, patchmod=None, plan=None):
     """Checks the binary against the profile: embedded build ID has a build row, requested patches are applied
-    (sidecar first, else by reading the sites). -> dict(build_id, build, sidecar, notes). Raises Refuse(78)."""
+    (sidecar first, else by reading the sites). -> dict(build_id, build, sidecar, notes). Raises Refuse(78).
+    A whole-file ID that is no row is looked up by the canonical build ID of the eboot it came from (canonical_build)."""
     path = sel["path"]; notes = []; info = dict(build_id=None, build=None, sidecar=None, patches_applied=None, notes=notes)
     pm = patchmod or _patch()
     try:
         mo = pm.MachO(path)
     except Exception as e:
         raise Refuse("%s is not a readable Mach-O binary: %s" % (path, e), 2)
+    rows = p.builds()
     try:
         sha = mo.build_id()
+        hit = [v for v, eb in rows if eb and sha and sha.startswith(eb)]
+        canon = why = None
+        if sha and not hit:
+            ver, canon, why = canonical_build(p, mo, sha, plan, environ)
+            if ver:
+                hit = [ver]
     finally:
         mo.close()
-    rows = p.builds()
     if sha:
         info["build_id"] = sha[:16]
-        hit = [v for v, eb in rows if eb and sha.startswith(eb)]
         if not hit:
-            raise Refuse("binary build ID %s has no build row in %s/game.tsv (%s)" % (sha[:16], p.id, ", ".join(eb for _, eb in rows)))
+            raise Refuse("binary build ID %s has no build row in %s/game.tsv (%s); by content: %s"
+                         % (sha[:16], p.id, ", ".join(eb for _, eb in rows), why))
         info["build"] = hit[0]
+        if canon:
+            info["canon"] = canon
+            notes.append("build %s matched by content (canonical build ID %s): your dump holds another form of the same eboot" % (hit[0], canon))
     else:
         notes.append("binary carries no embedded build ID: cannot identify the build")
     side = path + ".patches.json"
@@ -535,8 +609,13 @@ def compose(tid, opts, environ=None, g=None):
         raise Refuse(str(e), 2)
     titles_path = os.path.join(environ.get("NPS5_PUBLIC_DIR", REPO), "titles", tid + ".env")
     titles = parse_titles_env(titles_path, environ)
+    # the player's game: a folder or the package file (detected by its bytes; pkgsource.detect). APP0 below is the folder
+    # the runtime reads: the dump itself, or the game folder nps5 makes once from the package.
+    game = _pkgsource().detect(titles, environ, environ["NPS5_SCRATCH"])
+    if game["given"]:
+        titles["APP0"] = game["app0"]
     arm = parse_arm(opts.get("arm"))
-    plan = Plan(); plan.p = p; plan.titles = titles; plan.arm = arm; plan.titles_path = titles_path
+    plan = Plan(); plan.p = p; plan.titles = titles; plan.arm = arm; plan.titles_path = titles_path; plan.game = game
     cls = opts.get("class") or "func"
     if cls not in CLASSES:
         raise Refuse("--class is func or perf", 2)
@@ -638,7 +717,9 @@ def compose(tid, opts, environ=None, g=None):
     deny = os.path.join(p.dir, DENY_LIST_NAME)
     if gpu == "kyty" and os.path.isfile(deny) and "KYTY_FAST_MATH_DENY" not in plan.env:
         plan.put("KYTY_FAST_MATH_DENY", deny, "profile")
-    # 3. titles/<id>.env: PKG/PKGFSD/PKG_CACHE_DIR (the package words, pkgsource.py), then ENV (wins over them)
+    # 3. titles/<id>.env: the detected package words, then PKG/PKGFSD/PKG_CACHE_DIR (pkgsource.py), then ENV (wins over them)
+    for k, v in game["words"]:
+        plan.put(k, v, "titles (detected)")
     for k, v in _pkgsource().titles_words(titles):
         plan.put(k, v, "titles")
     for w in shlex.split(titles.get("ENV", "")):
@@ -692,7 +773,9 @@ def compose(tid, opts, environ=None, g=None):
     plan.source = ps.source_of(plan.env, titles.get("APP0") or "")
     if plan.source["mode"] == "pkg" or plan.source["problems"]:
         plan.warnings.append(ps.describe(plan.source, plan.env))
-    plan.warnings += ["app0 source: " + n for n in plan.source["notes"]]
+    plan.warnings += ["app0 source: " + n for n in plan.source["notes"] + game["notes"]]
+    if game["kind"] == "package" and not game["made"]:
+        plan.warnings.append("app0 source: the game folder %s is made from your package at the first start (once)" % game["app0"])
     plan.warnings += ["app0 source: REFUSED at start: " + w for w in plan.source["problems"]]
     plan.tid, plan.tag, plan.cls, plan.gpu, plan.scene, plan.secs, plan.until = tid, tag, cls, gpu, scene, secs, until
     plan.workdir, plan.run_dir = wd, run_dir
@@ -1126,14 +1209,24 @@ def config_block(plan):
     return "\n".join(lines) + "\n"
 
 
+def game_line(plan):
+    g = getattr(plan, "game", None) or {}
+    if not g.get("given"):
+        return "game: - (set GAME in the titles file: your dump's folder or its .pkg)"
+    what = {"folder": "a folder", "stubs": "a package's game folder", "package": "a package"}.get(g.get("kind"), "?")
+    tail = "" if g.get("kind") != "package" else ", game folder %s (%s)" % (g["app0"], "ready" if g.get("made") else "made at the first start")
+    return "game: %s (%s%s)" % (g["given"], what, tail)
+
+
 def dry_run_text(plan, bininfo=None):
     o = ["nps5 run %s: dry run (nothing is started)" % plan.tid,
          "title: %s  tag: %s  class: %s  gpu: %s  scene: %s  until: %s  secs: %s" % (plan.tid, plan.tag, plan.cls, plan.gpu, plan.scene or "-", plan.until or "-", plan.secs),
          "titles file: %s%s" % (plan.titles_path, "" if os.path.isfile(plan.titles_path) else "  (missing: copy titles/example.env; paths below are placeholders)"),
+         game_line(plan),
          "binary: %s" % plan.sel["path"],
          "  from: %s%s, patches: %s, state: %s" % (plan.sel["source"], " (lineage %s, source %s)" % (plan.sel["lineage"], plan.sel.get("src")) if plan.sel.get("lineage") else "", plan.sel["patches"] or "-", {"ready": "ready", "build": "will be built by nps5 patch on the first run", "missing": "MISSING"}[plan.sel["state"]])]
     if bininfo:
-        o.append("  build %s id %s, patches applied: %s, sidecar: %s" % (bininfo.get("build"), bininfo.get("build_id"), ",".join(bininfo.get("patches_applied") or []) or "-", "yes" if bininfo.get("sidecar") else "no"))
+        o.append("  build %s id %s%s, patches applied: %s, sidecar: %s" % (bininfo.get("build"), bininfo.get("build_id"), " canon %s" % bininfo["canon"] if bininfo.get("canon") else "", ",".join(bininfo.get("patches_applied") or []) or "-", "yes" if bininfo.get("sidecar") else "no"))
         o += ["  note: " + n for n in bininfo.get("notes", [])]
     o.append("workdir: %s" % plan.workdir)
     o.append("env:")
@@ -1395,6 +1488,16 @@ def execute(plan, opts, environ, queue_factory=Queue, popen=subprocess.Popen, ha
         print("nps5 run: %s. KK (titles/%s.env) or NPS5_KK_WORK must be a full KosmicKrisp install (scripts/build.sh kosmickrisp: "
               "install-arm64/lib + install-arm64/share/vulkan/icd.d/kosmickrisp_mesa_icd.aarch64.json); a folder with only the dylib "
               "copied in fails at start with \"Vulkan Portability lacks VK_KHR_surface\"" % (why, plan.tid), file=sys.stderr); return 2
+    g = getattr(plan, "game", None) or {}
+    if g.get("kind") == "package" and not g.get("made"):
+        ps = _pkgsource()
+        try:
+            ps.make_game_folder(g["pkg"], plan.env.get("NPS5_PKGFSD", ""), g["app0"], plan.env.get("NPS5_PKG_CACHE_DIR"), ps.stubs_tool(environ),
+                                log=lambda m: print(m, file=sys.stderr))
+        except OSError as e:
+            print("nps5 run: cannot make the game folder from %s: %s" % (g["pkg"], e), file=sys.stderr); return 2
+        g["made"] = True
+        plan.source = ps.source_of(plan.env, g["app0"])
     if not os.path.isdir(plan.titles.get("APP0", "")):
         print("nps5 run: APP0 %r is not a folder (set it in %s)" % (plan.titles.get("APP0"), plan.titles_path), file=sys.stderr); return 2
     src = getattr(plan, "source", None) or _pkgsource().source_of(plan.env, plan.titles.get("APP0", ""))
@@ -1416,7 +1519,7 @@ def execute(plan, opts, environ, queue_factory=Queue, popen=subprocess.Popen, ha
             print("nps5 run: binary %s is missing (BUILDING.md, Translate a title)" % plan.sel["path"], file=sys.stderr); return 2
         if plan.sel["state"] == "build":
             build_patched(plan.sel, plan.p, environ); plan.sel["state"] = "ready"
-        info = verify_binary(None, plan.p, plan.sel, environ)
+        info = verify_binary(None, plan.p, plan.sel, environ, plan=plan)
         for n in info["notes"]: print("nps5 run: note: " + n, file=sys.stderr)
         aside = set_aside(plan.run_dir)
         if aside:
@@ -1527,7 +1630,7 @@ def main(argv, environ=None):
         if opts.get("dry"):
             info = None
             if plan.sel["state"] == "ready":
-                try: info = verify_binary(None, plan.p, plan.sel, environ)
+                try: info = verify_binary(None, plan.p, plan.sel, environ, plan=plan)
                 except Refuse as e: plan.warnings.append("binary: %s" % e)
             w, busy = preflight(plan); plan.warnings += w + busy
             gfound, gsrc, gnote = guest_image_plan(plan.sel)

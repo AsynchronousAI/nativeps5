@@ -205,6 +205,11 @@ def context(tid, environ, commits=None, hw=None, kinds=("kyplst",)):
         raise CacheError("games/%s/game.tsv has no `cache kind=kyplst` row: this title has no pipeline-list cache" % tid, 2)
     tpath = os.path.join(environ.get("NPS5_PUBLIC_DIR", REPO), "titles", tid + ".env")
     titles = runmod.parse_titles_env(tpath, environ)
+    game = runmod._pkgsource().detect(titles, environ, environ["NPS5_SCRATCH"])   # GAME/APP0: the dump's folder or its package
+    if game["given"]:
+        titles["APP0"] = game["app0"]
+        if game["kind"] == "package":
+            titles["_GAME"] = game
     gpu = titles.get("GPU") or p.one("gpu", "kyty")
     if gpu not in ("kyty", "anyps5"):                 # it becomes part of folder names that are deleted and recreated
         raise CacheError("GPU must be kyty or anyps5 (titles/%s.env)" % tid, 2)
@@ -416,7 +421,16 @@ def app0_of(ctx, dry=False):
     if not a and dry:
         return "<APP0 from titles/%s.env>" % ctx.tid
     if not a:
-        raise CacheError("no APP0 in titles/%s.env" % ctx.tid, 2)
+        raise CacheError("no GAME (or APP0) in titles/%s.env" % ctx.tid, 2)
+    g = ctx.titles.get("_GAME")
+    if g and not dry and not g.get("made"):           # GAME is a package: its game folder is made once (pkgsource.make_game_folder)
+        ps = runmod._pkgsource(); w = dict(g["words"])
+        try:
+            ps.make_game_folder(g["pkg"], w.get("NPS5_PKGFSD", ""), a, w.get("NPS5_PKG_CACHE_DIR"), ps.stubs_tool(ctx.environ),
+                                log=lambda m: print(m, file=sys.stderr))
+        except OSError as e:
+            raise CacheError("cannot make the game folder from %s: %s" % (g["pkg"], e), 2)
+        g["made"] = True
     return a
 
 

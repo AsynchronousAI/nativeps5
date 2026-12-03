@@ -7,12 +7,18 @@ through the helper nps5-pkgfsd; real files under APP0 are read as they are. With
 from the folder. So the source is chosen by the presence of the words, nothing else, and a title without them is
 unchanged.
 
+The player does not name the form (detect()): titles `GAME` (or `APP0`) may point at the dump's folder or at the package file
+itself. A package is recognised by its first bytes (FIH / CNT), not by its name. For a package nps5 makes the game folder
+once, beside the scratch (<scratch>/game/<package name>/app0: the executables copied out as they are, SELF or not, plus the
+stubs of ps5recomp tools/pkgref_stubs.py), finds the helper itself (find_helper) and sets the three words. A words-set
+environment (ENV, --env) still wins, and PKG / PKGFSD / PKG_CACHE_DIR keep working.
+
 titles/<id>.env may name the package with the keys PKG, PKGFSD and PKG_CACHE_DIR (shorthand for the ENV words
 NPS5_PKG, NPS5_PKGFSD and NPS5_PKG_CACHE_DIR; an ENV word of the same name wins). `nps5 run` refuses a start whose
 source cannot work, because the runtime would not say so: a stub tree without the words reads every package-backed file
 as its 1-line manifest, a package without a helper is ignored, and the translated eboot must be a real file.
 """
-import os
+import hashlib, json, os, re, shutil, subprocess, sys
 
 SEG = ".nps5seg"
 TITLES_PKG_KEYS = (("PKG", "NPS5_PKG"), ("PKGFSD", "NPS5_PKGFSD"), ("PKG_CACHE_DIR", "NPS5_PKG_CACHE_DIR"))
@@ -51,11 +57,12 @@ def source_of(env, app0):
         if stubs:
             problems.append("APP0 %s is a package stub tree (%s/manifest.json files) but NPS5_PKG and NPS5_PKGFSD are not set: every "
                             "package-backed file would read as its stub. Set PKG and PKGFSD in titles/<id>.env (or the ENV words), "
-                            "or point APP0 at an extracted dump" % (app0, SEG))
+                            "or point GAME at the package file itself" % (app0, SEG))
         return dict(mode="dir", problems=problems, notes=notes)
     if not pkg or not helper:
-        problems.append("%s is set but %s is not: the runtime needs both to read the package (it ignores one alone)"
-                        % (("NPS5_PKG", "NPS5_PKGFSD") if pkg else ("NPS5_PKGFSD", "NPS5_PKG")))
+        a, b = ("NPS5_PKG", "NPS5_PKGFSD") if pkg else ("NPS5_PKGFSD", "NPS5_PKG")
+        hint = ("; no %s helper was found beside the toolkit, in ps5recomp/bin or on PATH (or set PKGFSD)" % HELPER) if pkg else ""
+        problems.append("%s is set but %s is not: the runtime needs both to read the package (it ignores one alone)%s" % (a, b, hint))
         return dict(mode="pkg", problems=problems, notes=notes)
     if not os.path.isfile(pkg):
         problems.append("NPS5_PKG %s is not a file" % pkg)
@@ -67,8 +74,9 @@ def source_of(env, app0):
     if app0 and os.path.isdir(app0):
         eboot = os.path.join(app0, "eboot.bin")
         if not os.path.isfile(eboot):
-            problems.append("APP0 %s has no real eboot.bin: the unwrapped eboot (and sce_module/*.prx) must be real files beside "
-                            "the stubs (tools/pkgref_stubs.py never extracts executables)" % app0)
+            problems.append("APP0 %s has no real eboot.bin: the eboot (and sce_module/*.prx), as they are in your dump, must be real "
+                            "files beside the stubs (tools/pkgref_stubs.py never extracts executables; point GAME at the .pkg "
+                            "and nps5 makes the folder itself)" % app0)
         if not stubs:
             notes.append("package words are set but APP0 %s has no stubs in its top folders: files are read from the folder" % app0)
     return dict(mode="pkg", problems=problems, notes=notes)
@@ -79,3 +87,220 @@ def describe(src, env):
     if src["mode"] == "dir":
         return "app0 source: folder"
     return "app0 source: package %s via %s" % (env.get("NPS5_PKG", "?"), os.path.basename(env.get("NPS5_PKGFSD", "") or "?"))
+
+
+# ---------------------------------------------------------------- the player's game: folder or package, detected
+PKG_MAGICS = (b"\x7fFIH", b"\x7fCNT")
+EXE_SUFFIXES = (".bin", ".prx", ".sprx", ".elf", ".self")
+NEVER_COPY = {"sce_sys/about/right.sprx"}
+EXE_MAGICS = (bytes.fromhex("4f153d1d"), bytes.fromhex("5414f5ee"), b"\x7fELF")
+FOLDER_FORMAT = "nps5game/1"
+MARK = "game.json"
+HELPER = "nps5-pkgfsd"
+
+
+def is_package(path):
+    """A PS5 / PS4 package file, by its first bytes (any name)."""
+    try:
+        with open(path, "rb") as f:
+            return f.read(4) in PKG_MAGICS
+    except OSError:
+        return False
+
+
+def find_helper(environ):
+    """The nps5-pkgfsd helper: NPS5_PKGFSD if set, else beside the toolkit (<root>/nps5-pkgfsd/target/release, <root>/nps5-pkgfsd,
+    <root>/bin), in ps5recomp/bin, or on PATH. -> path or None."""
+    if environ.get("NPS5_PKGFSD"):
+        return environ["NPS5_PKGFSD"]
+    root = environ.get("NPS5_ROOT") or ""
+    cands = []
+    if root:
+        cands += [os.path.join(root, HELPER, "target", "release", HELPER), os.path.join(root, HELPER, HELPER), os.path.join(root, "bin", HELPER)]
+    if environ.get("NPS5_RECOMP_DIR"):
+        cands.append(os.path.join(environ["NPS5_RECOMP_DIR"], "bin", HELPER))
+    for c in cands:
+        if os.path.isfile(c) and os.access(c, os.X_OK):
+            return c
+    return shutil.which(HELPER, path=environ.get("PATH", os.defpath))
+
+
+def game_folder(pkg, scratch):
+    """Where nps5 keeps the game folder of a package: <scratch>/game/<package file name without .pkg>/app0."""
+    stem = os.path.basename(pkg)
+    stem = stem[:-4] if stem.lower().endswith(".pkg") else stem
+    stem = re.sub(r"[^A-Za-z0-9_.+-]", "_", stem) or "package"
+    return os.path.join(scratch, "game", stem, "app0")
+
+
+def _pkg_stamp(pkg):
+    st = os.stat(pkg)
+    return dict(format=FOLDER_FORMAT, pkg=os.path.abspath(pkg), size=st.st_size, mtime_ns=st.st_mtime_ns)
+
+
+def folder_ready(pkg, app0):
+    """True when <app0>/../game.json records this package (same path, size, mtime) and eboot.bin is a real file."""
+    try:
+        with open(os.path.join(os.path.dirname(app0), MARK)) as f:
+            m = json.load(f)
+        return m == _pkg_stamp(pkg) and os.path.isfile(os.path.join(app0, "eboot.bin"))
+    except (OSError, ValueError):
+        return False
+
+
+def detect(titles, environ, scratch):
+    """-> dict(given, app0, kind='folder'|'stubs'|'package', pkg, made, words=[(K, V)], notes=[]). No side effects.
+    titles GAME (or APP0) is the player's dump: a folder (extracted dump or a stub tree) or a package file."""
+    given = titles.get("GAME") or titles.get("APP0") or ""
+    out = dict(given=given, app0=given, kind="folder", pkg=None, made=True, words=[], notes=[])
+    if given and os.path.isfile(given) and is_package(given):
+        out.update(kind="package", pkg=given, app0=game_folder(given, scratch))
+        out["made"] = folder_ready(given, out["app0"])
+        out["words"].append(("NPS5_PKG", given))
+    elif given and os.path.isdir(given) and stub_count(given) > 0:
+        out["kind"] = "stubs"
+        try:
+            with open(os.path.join(os.path.dirname(given.rstrip("/")), MARK)) as f:
+                m = json.load(f)                       # a folder nps5 made records its package
+            if m.get("format") == FOLDER_FORMAT and os.path.isfile(m.get("pkg", "")):
+                out["pkg"] = m["pkg"]; out["words"].append(("NPS5_PKG", m["pkg"]))
+        except (OSError, ValueError, AttributeError):
+            pass
+    if out["kind"] != "folder":
+        helper = find_helper(dict(environ, NPS5_PKGFSD=titles.get("PKGFSD") or environ.get("NPS5_PKGFSD", "")))
+        if helper:
+            out["words"].append(("NPS5_PKGFSD", helper))      # none found: source_of() reports it against the final environment
+        if not titles.get("PKG_CACHE_DIR") and out["pkg"]:
+            out["words"].append(("NPS5_PKG_CACHE_DIR", os.path.join(os.path.dirname(game_folder(out["pkg"], scratch)), "pkgidx")))
+    return out
+
+
+class PkgClient:
+    """The helper's pipe protocol v1 (hello / list / open / read / quit)."""
+
+    def __init__(self, helper, pkg, cache_dir=None, popen=subprocess.Popen):
+        cmd = [helper, "serve", pkg] + (["--cache-dir", cache_dir] if cache_dir else [])
+        if cache_dir:
+            os.makedirs(cache_dir, exist_ok=True)
+        self.p = popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        r = self.call("hello")
+        if not r.startswith("ok"):
+            raise OSError("%s hello: %s" % (HELPER, r[:200]))
+        self.max_read = 1 << 20
+        for t in r.split():
+            if t.startswith("max_read="):
+                self.max_read = max(1, min(int(t[9:]), 4 << 20))
+
+    def call(self, line):
+        self.p.stdin.write(line.encode() + b"\n"); self.p.stdin.flush()
+        r = self.p.stdout.readline()
+        if not r:
+            raise OSError("%s went away" % HELPER)
+        return r.decode("utf-8", "replace").rstrip("\n")
+
+    def list(self):
+        r = self.call("list")
+        if not r.startswith("ok "):
+            raise OSError("%s list: %s" % (HELPER, r[:200]))
+        out = []
+        for _ in range(int(r.split()[1])):
+            fid, size, path = self.p.stdout.readline().decode("utf-8", "replace").rstrip("\n").split(" ", 2)
+            out.append((int(fid), int(size), path))
+        return out
+
+    def open(self, path):
+        r = self.call("open " + path)
+        if not r.startswith("ok "):
+            raise OSError("%s: %s is not in the package (%s)" % (HELPER, path, r[:120]))
+        w = r.split()
+        return int(w[1]), int(w[2])
+
+    def read(self, fid, off, n):
+        out = bytearray()
+        while len(out) < n:
+            r = self.call("read %d %d %d" % (fid, off + len(out), min(self.max_read, n - len(out))))
+            if not r.startswith("ok "):
+                raise OSError("%s read: %s" % (HELPER, r[:200]))
+            k = int(r.split()[1])
+            if k == 0:
+                break
+            b = self.p.stdout.read(k)
+            if len(b) != k:
+                raise OSError("%s: short read" % HELPER)
+            out += b
+        return bytes(out)
+
+    def close(self):
+        try:
+            self.call("quit"); self.p.stdin.close(); self.p.wait(timeout=10)
+        except Exception:
+            self.p.kill(); self.p.wait()
+
+
+class PkgReader:
+    """One file inside the package as a reader for buildid (read(off, n), size, close)."""
+
+    def __init__(self, client, path, own=False):
+        self.c, self.own = client, own
+        self.fid, self.size = client.open(path)
+
+    def read(self, off, n):
+        b = self.c.read(self.fid, off, n)
+        if len(b) != n:
+            raise OSError("%s: %d of %d bytes at %d" % (HELPER, len(b), n, off))
+        return b
+
+    def close(self):
+        if self.own:
+            self.c.close()
+
+
+def make_game_folder(pkg, helper, app0, cache_dir, stubs_tool, log=print, client=None, run=subprocess.run):
+    """Makes the game folder of a package (once; again when the package changed): every executable (.bin/.prx/.sprx whose
+    first bytes are a SELF or an ELF, except sce_sys/about/right.sprx) is copied out exactly as it is in the package, then
+    pkgref_stubs.py writes a stub for every other file and copies sce_sys. game.json beside app0 is written last."""
+    if folder_ready(pkg, app0):
+        return False
+    if not (stubs_tool and os.path.isfile(stubs_tool)):
+        raise OSError("ps5recomp tools/pkgref_stubs.py not found (%s): set NPS5_RECOMP_DIR" % stubs_tool)
+    os.makedirs(app0, exist_ok=True)
+    mark = os.path.join(os.path.dirname(app0), MARK)
+    if os.path.exists(mark):
+        os.remove(mark)                                    # an older package's folder: remade below, real files are replaced
+    c = client or PkgClient(helper, pkg, cache_dir)
+    n = 0
+    try:
+        for fid, size, path in c.list():
+            if not path.lower().endswith(EXE_SUFFIXES) or path in NEVER_COPY or size < 4 or ".." in path.split("/") or path.startswith("/"):
+                continue
+            if c.read(fid, 0, 4) not in EXE_MAGICS:
+                continue
+            dest = os.path.join(app0, path); tmp = dest + ".part"
+            os.makedirs(os.path.dirname(dest), exist_ok=True)
+            h = hashlib.sha256()
+            with open(tmp, "wb") as f:
+                off = 0
+                while off < size:
+                    b = c.read(fid, off, min(4 << 20, size - off))
+                    if not b:
+                        raise OSError("%s: %s ended at %d of %d bytes" % (HELPER, path, off, size))
+                    f.write(b); h.update(b); off += len(b)
+            os.replace(tmp, dest); n += 1
+    finally:
+        if client is None:
+            c.close()
+    log("nps5: game folder %s: %d executables copied from the package as they are" % (app0, n))
+    cmd = [sys.executable or "python3", "-I", stubs_tool, helper, pkg, app0] + (["--cache-dir", cache_dir] if cache_dir else [])
+    r = run(cmd)
+    if getattr(r, "returncode", 1) != 0:
+        raise OSError("pkgref_stubs.py failed (exit %s)" % getattr(r, "returncode", "?"))
+    tmp = mark + ".part"
+    with open(tmp, "w") as f:
+        json.dump(_pkg_stamp(pkg), f, indent=1, sort_keys=True)
+    os.replace(tmp, mark)
+    return True
+
+
+def stubs_tool(environ):
+    root = environ.get("NPS5_RECOMP_DIR") or os.path.join(environ.get("NPS5_ROOT", ""), "ps5recomp")
+    return os.path.join(root, "tools", "pkgref_stubs.py")

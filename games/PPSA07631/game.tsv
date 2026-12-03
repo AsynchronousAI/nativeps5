@@ -9,7 +9,7 @@ title_id	PPSA07631
 name	SAROS
 engine	Unreal Engine 5.5 line (Nanite, Lumen, virtual shadow maps, TSR; ray tracing and Nanite compute raster turned off by the profile)
 graphics	AGC; compute-heavy (bindless lighting kernels), mesh-shader Nanite raster, 64-bit atomics, 4K output from a 720p-class scene
-build	01.005.002	eboot=6d383b3837ff06b8	size=195443417
+build	01.005.002	eboot=6d383b3837ff06b8	canon=94609982d6eb5e22	size=195443417
 package	01.005.002
 stage	S4
 

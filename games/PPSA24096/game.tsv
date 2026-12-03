@@ -7,7 +7,7 @@ title_id	PPSA24096
 name	Cronos: The New Dawn
 engine	Unreal Engine 5.5 line (same cvar table as SAROS to within a few names; MegaLights and Substrate present, no 5.6 Nanite assemblies)
 graphics	AGC; Nanite, Lumen, virtual shadow maps, TSR; Bink 2 movies decoded in guest code
-build	01.010.000	eboot=badcaa3cd064868f	size=201566147
+build	01.010.000	eboot=badcaa3cd064868f	canon=6f025c7a7abc169f	size=201566147
 package	01.010.000
 stage	S1
 

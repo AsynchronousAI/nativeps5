@@ -9,7 +9,7 @@ title_id	PPSA28997
 name	God of War Sons of Sparta
 engine	Unity (PS5 player, IL2CPP: the game code is a translated companion module); FMOD audio; video through libSceAvPlayer (Unity VideoPlayer)
 graphics	AGC through the Kyty route; URP-style 1080p targets; the intro clip is an NV12 video blit
-build	01.008.001	eboot=0a58e696c480f431	size=34751276
+build	01.008.001	eboot=0a58e696c480f431	canon=36b980ee71fd7de9	size=34751276
 package	01.008.001
 stage	S6
 

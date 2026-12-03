@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """nps5: one command name. `run` and `patch` are handled here (scripts/nps5lib/); every other subcommand
-(build, list, play, launcher, doctor, ...) passes through to the Go nps5 of ps5recomp.
+(build, list, play, launcher, doctor, ...) passes through to the Go nps5 of ps5recomp; `build <your .pkg>` first makes the
+game folder of the package (once) and builds from it.
   nps5 run <id> [--scene X] [--until SPEC] [--arm LABEL:K=V,...] [--class func|perf] [--secs N] [--scenery full|reduced|minimal] [--dry-run] ...
   nps5 log <run|file> [--summary] [--rate] [--level W]   readable view of a noisy run log + the SUMMARY block
   nps5 bug-report [<run>|--last] [--out F.zip] [--dry-run]   one zip of redacted text logs + versions + settings for an issue
@@ -34,6 +35,29 @@ def go_command(environ, argv):
     return ["go", "run", "./cmd/nps5"] + argv, root
 
 
+def build_from_package(argv, environ):
+    """`nps5 build <your .pkg> ...`: the package is recognised by its bytes; nps5 makes its game folder once
+    (scripts/nps5lib/pkgsource.py) and builds from that folder. A folder argument passes through unchanged."""
+    ps = _load("pkgsource")
+    src = argv[1]
+    if not (os.path.isfile(src) and ps.is_package(src)):
+        return argv
+    environ.update({k: v for k, v in _load("run").machine_env(environ).items() if k.startswith("NPS5_")})
+    helper = ps.find_helper(environ)
+    if not helper:
+        print("nps5 build: no nps5-pkgfsd helper found (beside the toolkit, in ps5recomp/bin or on PATH; or set NPS5_PKGFSD)", file=sys.stderr)
+        return None
+    app0 = ps.game_folder(src, environ["NPS5_SCRATCH"])
+    try:
+        ps.make_game_folder(src, helper, app0, os.path.join(os.path.dirname(app0), "pkgidx"), ps.stubs_tool(environ),
+                            log=lambda m: print(m, file=sys.stderr))
+    except OSError as e:
+        print("nps5 build: cannot make the game folder from %s: %s" % (src, e), file=sys.stderr)
+        return None
+    print("nps5 build: building from the game folder %s (made from your package)" % app0, file=sys.stderr)
+    return [argv[0], app0] + argv[2:]
+
+
 def main(argv, environ=None):
     environ = dict(os.environ if environ is None else environ)
     if not argv or argv[0] in ("-h", "--help"):
@@ -55,6 +79,10 @@ def main(argv, environ=None):
     if argv[0] in ("analyze", "ab", "pics", "report"):   # evidence tooling: scripts/nps5lib/{analyze,ab,pics,report}.py
         sys.path.insert(0, os.path.join(HERE, "nps5lib"))
         return _load(argv[0]).main(argv[1:], environ)
+    if argv[0] == "build" and len(argv) > 1:
+        argv = build_from_package(argv, environ)
+        if argv is None:
+            return 2
     cmd, cwd = go_command(environ, argv)
     if cwd is None and environ.get("NPS5_GO_NPS5") is None and not os.path.exists(cmd[0]):
         print("nps5: no Go nps5 found (build ps5recomp, or set NPS5_GO_NPS5)", file=sys.stderr); return 2
