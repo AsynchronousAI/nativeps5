@@ -493,6 +493,8 @@ class Wiring(unittest.TestCase):
         wr(os.path.join(self.d, "titles", tid + ".env"), 'APP0="%s"\n%s' % (self.app0, text))
 
     def plan(self, argv, tid="PPSA00001", env=None, dry=False):
+        if "--tag" not in argv:
+            argv = argv + ["--tag", "wiring"]          # the default tag is the time of day: two plans compared across a second differed
         t, opts = run.parse_args([tid] + argv)
         return run.compose(t, opts, dict(self.env, **(env or {})))
 
