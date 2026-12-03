@@ -507,10 +507,10 @@ class Wiring(unittest.TestCase):
 
     def test_reduced_sets_the_overlay_and_generates_it(self):
         self.titles("PPSA00001", "")
-        pl = self.plan(["--scenery", "reduced"])
+        pl = self.plan(["--scenery", "reduced", "--tag", "sc1"])      # one tag for both plans: the default tag holds the time of day
         od = pl.env["NPS5_OVERLAY_DIR"]; self.assertEqual(od, os.path.join(self.scratch, "scenery", "PPSA00001", "reduced"))
         self.assertTrue(os.path.isfile(os.path.join(od, self.rel))); self.assertNotIn("NPS5_SCENERY", pl.env)
-        base = self.plan([]); self.assertEqual([w for w in pl.words() if not w.startswith("NPS5_OVERLAY_DIR")], base.words())
+        base = self.plan(["--tag", "sc1"]); self.assertEqual([w for w in pl.words() if not w.startswith("NPS5_OVERLAY_DIR")], base.words())
 
     def test_setting_from_environment_and_titles_env(self):
         self.titles("PPSA00001", "ENV=\"NPS5_SCENERY=minimal\"\n")
