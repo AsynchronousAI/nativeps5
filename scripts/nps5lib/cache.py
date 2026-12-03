@@ -1896,6 +1896,22 @@ def metal_reproduce(ctx):
     return 0 if res["rows"] and res["reproduced"] == res["rows"] else 1
 
 
+WARM_SAVE = "nps5-prepare"
+
+
+def warm_save(ctx):
+    """The save a warm start runs with -> (name or None). A title whose profile has `usersettings` rows renders with the settings
+    those rows put in the game's own settings file (below /download0); a start without /download0 renders with the game's defaults
+    and builds other pipelines (SAROS sg0, 2026-12-03: 124 driver pipelines compiled live in the first minute of the next start
+    after a prepare whose warm starts had no settings file). Such a title without titles USERDATA warms with a save of its own,
+    <scratch>/userdata/<id>/nps5-prepare, so `nps5 run` writes the settings file there first; the player's saves are never used.
+    A titles USERDATA folder is the player's own /download0: the warm start uses it like every run (no --save)."""
+    if not ctx.p.get("usersettings") or ctx.titles.get("USERDATA"):
+        return None
+    os.makedirs(os.path.join(ctx.scratch, "userdata", ctx.tid, WARM_SAVE), exist_ok=True)
+    return WARM_SAVE
+
+
 def warm_starts(ctx, app0, o, runner, build_libs):
     """Two short normal starts after the two passes (--no-warm skips them). The renderer's presentation / overlay blits and a few
     kernels exist only once a real start opens its window, so no list holds them: start 1 compiles them from source and KK collects
@@ -1906,10 +1922,15 @@ def warm_starts(ctx, app0, o, runner, build_libs):
     scenes = scene_names(ctx, [])
     scene = scenes[0] if scenes else None
     words = cache_env(ctx.tid, ctx.dir, ctx.metal, environ=ctx.environ) + launch_words(ctx, app0)
+    save = warm_save(ctx)
     ok = 0
     for i in (1, 2):
-        print("prepare: warm start %d of 2: a short normal start builds the window's own helper pipelines (%s)" % (i, scene or "title"), flush=True)
-        rc = _call(run_cmd(ctx.tid, "cache-warm-%d" % i, scene, o["secs"] or 120, words), ctx, runner)
+        print("prepare: warm start %d of 2: a short normal start builds the window's own helper pipelines (%s)%s"
+              % (i, scene or "title", ", with the profile's game settings (save %s)" % save if save else ""), flush=True)
+        cmd = run_cmd(ctx.tid, "cache-warm-%d" % i, scene, o["secs"] or 120, words)
+        if save:
+            cmd += ["--save", save]
+        rc = _call(cmd, ctx, runner)
         if rc != 0:
             print("prepare: warning: warm start %d ended rc=%s; the first normal starts may compile a few helper pipelines" % (i, rc), flush=True)
             break

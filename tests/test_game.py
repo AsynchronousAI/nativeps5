@@ -302,6 +302,16 @@ class PresetFastFirstTests(unittest.TestCase):
                 self.assertNotIn("KYTY_PIPELINE_FAST_FIRST=1", open(f).read(), tid)
 
 
+class SarosShaderGateTests(unittest.TestCase):
+    """sarosset 2026-12-03: the shader gate proves 0 live driver compiles from the "[kk-archive] stats" line; a SAROS run ends at its
+    --secs (SIGTERM, no exit line), so the profile asks for the periodic line like the ASTRO profiles do."""
+
+    def test_saros_prints_the_driver_stats_line(self):
+        p = game.Profile(os.path.join(game.REPO, "games", "PPSA07631"))
+        rows = [r for r in p.get("env") if r and r[0] == "KK_COMPILE_STATS=10"]
+        self.assertEqual(len(rows), 1); self.assertIn("gpu=kyty", rows[0][1])
+
+
 class SarosMemoryBundleTests(unittest.TestCase):
     """sarosmem 2026-12-03: SAROS (PPSA07631) carries the memory bundle measured on it (box 3, 150 s at a flat 16.4 GB under the
     17408 MiB guard instead of the guard exit after the prologue movie); Kyty only, alias trim stays off (it crashed this title)."""

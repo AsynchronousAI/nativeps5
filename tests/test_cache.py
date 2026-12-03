@@ -948,6 +948,38 @@ class T(unittest.TestCase):
         self.assertEqual(rc, 0); self.assertIn("warm start 1 ended rc=5", out)                         # a warning, still prepared
         self.assertEqual(cache.status(self.ctx())[0], "prepared")
 
+    def test_warm_starts_render_with_the_profile_usersettings(self):
+        # SAROS sg0 2026-12-03: warm starts without /download0 rendered with the game's defaults, so the next start compiled the
+        # settings' own pipelines live. A profile with usersettings rows warms with a prepare-owned save; titles USERDATA = the
+        # player's own folder, used as is; a profile without the rows gets no --save.
+        c = self.ctx(); os.makedirs(c.dir)
+        self.env["NPS5_KK_LIBCACHE_BUILD"] = os.path.abspath(__file__)
+        lcd = os.path.join(c.dir, "kk-libcache"); runs = []
+        def runner(cmd, env=None, capture=False):
+            if capture: return 0, ""
+            if cmd[0] == "bash":
+                os.makedirs(lcd + "/lib", exist_ok=True); open(lcd + "/lib/k1.metallib", "w").write("m"); return 0
+            os.makedirs(lcd + "/msl", exist_ok=True); open(lcd + "/msl/k1.metal", "w").write("src")
+            runs.append(cmd); return 0
+        def warm_saves():
+            return [r[r.index("--save") + 1] if "--save" in r else None for r in runs if "cache-warm-1" in r or "cache-warm-2" in r]
+        def prepare_saves():
+            return ["--save" in r for r in runs if "cache-prepare" in r]
+        self.assertEqual(self.run_main(["prepare", "PPSA00001"], runner)[0], 0)
+        self.assertEqual(warm_saves(), [None, None])                                                   # no usersettings rows
+        g = os.path.join(self.tmp, "games", "PPSA00001", "game.tsv")
+        with open(g, "a") as f: f.write("usersettings\tguest/saved/settings.ini\tGroup\tk=0\tsynthetic\n")
+        runs.clear(); os.remove(os.path.join(self.ctx().dir, "prepared.tsv"))
+        rc, out, _ = self.run_main(["prepare", "PPSA00001"], runner); self.assertEqual(rc, 0, out)
+        self.assertEqual(warm_saves(), [cache.WARM_SAVE, cache.WARM_SAVE]); self.assertEqual(prepare_saves(), [False, False])
+        self.assertTrue(os.path.isdir(os.path.join(self.env["NPS5_SCRATCH"], "userdata", "PPSA00001", cache.WARM_SAVE)))
+        self.assertIn("with the profile's game settings", out)
+        t = os.path.join(self.tmp, "titles", "PPSA00001.env")
+        with open(t, "a") as f: f.write("USERDATA=%s\n" % os.path.join(self.tmp, "player"))
+        runs.clear(); os.remove(os.path.join(self.ctx().dir, "prepared.tsv"))
+        self.assertEqual(self.run_main(["prepare", "PPSA00001"], runner)[0], 0)
+        self.assertEqual(warm_saves(), [None, None])                                                   # the player's own folder
+
     def test_prepare_single_pass_flag_and_nothing_collected(self):
         c = self.ctx(); self.env["NPS5_KK_LIBCACHE_BUILD"] = os.path.abspath(__file__); lcd = os.path.join(c.dir, "kk-libcache"); calls = []
         def runner(cmd, env=None, capture=False):
