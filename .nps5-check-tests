@@ -54,3 +54,4 @@ python3 -I tests/test_shipped_lists.py   # every shipped games/*/pipelines.kypls
 python3 -I tests/test_shadergate.py   # prepare gate + zero-live-compile game gate + allowlists + route-aware pad check (synthetic logs)
 python3 -I tests/test_astroeu.py      # PPSA21567 profile, Metal key files and list drift
 python3 -I tests/test_kyplst.py       # pipeline list format, compute padding, shipped lists (SAROS pending its gated repair)
+python3 -I tests/test_kk_prereqs.py   # build-kosmickrisp.sh --check-tools (spirv-llvm-translator, issue #6) and the BUILDING.md brew line (fake brew prefix)

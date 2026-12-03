@@ -79,7 +79,7 @@ Start from `titles/kyty-preset.env`. On top of it:
 
 | Setting | Why | Evidence |
 |---|---|---|
-| `KYTY_EOP_TIMESTAMPS=cbtime` (the preset says `gpu`) | `gpu` uses timestamp queries, which are Metal counter heaps and have panicked the kernel; `record` makes the game's dynamic resolution choose 4K | title 42.7 -> 21.1 ms, world map 82.2 -> 44.1 ms ([frame-rate](../../docs/reference/frame-rate.md)) |
+| `KYTY_EOP_TIMESTAMPS=cbtime` (the preset carried `gpu` up to v1.4.6) | `gpu` uses timestamp queries, which are Metal counter heaps and have panicked the kernel; `record` makes the game's dynamic resolution choose 4K | title 42.7 -> 21.1 ms, world map 82.2 -> 44.1 ms ([frame-rate](../../docs/reference/frame-rate.md)) |
 | `KYTY_PS_PER_VERTEX=unpack` | per-vertex fragment inputs do not exist on Metal; without it, black triangles | [rendering](../../docs/reference/rendering.md) |
 | `KYTY_TEXTURE_RESIDENT_TRIM=1` | four of eight levels exceed the memory limit at level load without it | [memory](../../docs/reference/memory.md) |
 | `NPS5_KYTY_ALIAS_TRIM_MS=1000` | alias mappings double-count the footprint | peak 19.7-20.6 -> 16.2 GiB |

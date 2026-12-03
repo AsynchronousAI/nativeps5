@@ -7,20 +7,22 @@
 #
 # Usage:
 #   build-kosmickrisp.sh [--arch arm64|x86_64] [--work DIR] [--src DIR]
-#                        [--prefix DIR] [--jobs N]
+#                        [--prefix DIR] [--jobs N] [--check-tools]
 #
 #   --arch    arm64 (native, default) or x86_64 (cross-built, for Rosetta)
 #   --work    working dir for mesa source, build dirs and install (default: ./kk-build)
 #   --src     Mesa source dir; reused if it already exists (default: WORK/mesa)
 #   --prefix  install prefix (default: WORK/install-ARCH)
 #   --jobs    parallel jobs (default: all CPUs)
+#   --check-tools  only check the host prerequisites below, then exit (0 = all present)
 #
 # Environment:
 #   KK_VENV   optional python venv with mako, pyyaml, packaging (prepended to PATH)
+#   NPS5_BREW_PREFIX  Homebrew prefix (default: /opt/homebrew)
 #
 # Requires on the host: git, meson, ninja, python3 (mako, pyyaml, packaging),
-# Homebrew llvm (for llvm-config) and bison (>= 3). Nothing is installed and
-# no sudo is used.
+# Homebrew llvm (for llvm-config), bison (>= 3) and spirv-llvm-translator
+# (LLVMSPIRVLib, for Mesa's CLC compiler). Nothing is installed and no sudo is used.
 
 set -euo pipefail
 
@@ -33,6 +35,8 @@ WORK=""
 SRC=""
 PREFIX=""
 JOBS="$(sysctl -n hw.ncpu 2>/dev/null || echo 4)"
+CHECK_ONLY=0
+BREW="${NPS5_BREW_PREFIX:-/opt/homebrew}"
 # The oldest macOS we support. Without it a build on a newer macOS targets that macOS, the compiler drops the
 # `@available(macOS 27, *)` guards (mtl_texture.m minLOD) and the driver crashes on macOS 26.
 export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-26.0}"
@@ -41,7 +45,7 @@ die() { echo "error: $*" >&2; exit 1; }
 log() { echo "==> $*"; }
 
 usage() {
-    sed -n '2,20p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+    sed -n '2,25p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
 }
 
 while [[ $# -gt 0 ]]; do
@@ -51,6 +55,7 @@ while [[ $# -gt 0 ]]; do
         --src)    [[ $# -ge 2 ]] || die "--src needs a value"; SRC="$2"; shift 2 ;;
         --prefix) [[ $# -ge 2 ]] || die "--prefix needs a value"; PREFIX="$2"; shift 2 ;;
         --jobs)   [[ $# -ge 2 ]] || die "--jobs needs a value"; JOBS="$2"; shift 2 ;;
+        --check-tools) CHECK_ONLY=1; shift ;;
         -h|--help) usage; exit 0 ;;
         *) usage >&2; die "unknown option: $1" ;;
     esac
@@ -67,7 +72,7 @@ esac
 [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || die "MESA_COMMIT is not a full commit hash"
 
 # Tools: Homebrew llvm and bison first, optional venv for mako/pyyaml/packaging.
-for d in /opt/homebrew/opt/bison/bin /opt/homebrew/opt/llvm/bin; do
+for d in "$BREW/opt/bison/bin" "$BREW/opt/llvm/bin"; do
     [[ -d "$d" ]] && PATH="$d:$PATH"
 done
 [[ -n "${KK_VENV:-}" ]] && PATH="$KK_VENV/bin:$PATH"
@@ -76,10 +81,29 @@ export PATH
 for tool in git meson ninja python3 bison; do
     command -v "$tool" >/dev/null 2>&1 || die "missing tool on PATH: $tool"
 done
-LLVM_CONFIG="/opt/homebrew/opt/llvm/bin/llvm-config"
+LLVM_CONFIG="$BREW/opt/llvm/bin/llvm-config"
 [[ -x "$LLVM_CONFIG" ]] || die "missing $LLVM_CONFIG (brew install llvm)"
+# Mesa's CLC compiler (mesa_clc, kk_clc) needs LLVMSPIRVLib; meson finds it through pkg-config.
+# pkg-config's own search path counts first (non-brew setups); else the brew dirs, and a dir found there is exported so meson's
+# pkg-config sees it too (an unlinked formula keeps its .pc only under opt/).
+SPIRV_PC=""
+if command -v pkg-config >/dev/null 2>&1 && pkg-config --exists LLVMSPIRVLib 2>/dev/null; then
+    SPIRV_PC="pkg-config: LLVMSPIRVLib $(pkg-config --modversion LLVMSPIRVLib 2>/dev/null || true)"
+else
+    IFS=: read -ra PC_DIRS <<< "${PKG_CONFIG_PATH:-}"
+    for d in ${PC_DIRS[@]+"${PC_DIRS[@]}"} "$BREW/lib/pkgconfig" "$BREW/opt/spirv-llvm-translator/lib/pkgconfig"; do
+        [[ -n "$d" && -f "$d/LLVMSPIRVLib.pc" ]] && { SPIRV_PC="$d/LLVMSPIRVLib.pc"; break; }
+    done
+    [[ -n "$SPIRV_PC" ]] || die "missing LLVMSPIRVLib.pc, needed by Mesa's CLC compiler (brew install spirv-llvm-translator)"
+    SPIRV_DIR=$(dirname "$SPIRV_PC")
+    case ":${PKG_CONFIG_PATH:-}:" in *":$SPIRV_DIR:"*) ;; *) export PKG_CONFIG_PATH="$SPIRV_DIR${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}";; esac
+fi
 python3 -c 'import mako, yaml, packaging' 2>/dev/null \
     || die "python3 lacks mako/pyyaml/packaging; set KK_VENV to a venv that has them"
+if [[ "$CHECK_ONLY" == 1 ]]; then
+    log "host tools present (llvm-config: $LLVM_CONFIG, LLVMSPIRVLib: $SPIRV_PC, PKG_CONFIG_PATH: ${PKG_CONFIG_PATH:-})"
+    exit 0
+fi
 
 WORK="${WORK:-$PWD/kk-build}"
 mkdir -p "$WORK"

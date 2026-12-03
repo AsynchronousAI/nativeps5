@@ -998,6 +998,31 @@ class ShippedGames(unittest.TestCase):
                 self.fail("%s is refused by check_final (rc %s): %s" % (t, e.code, e))
             self.assertNotEqual(plan.env.get("KYTY_EOP_TIMESTAMPS"), "gpu", t)
 
+    def test_every_stock_preset_passes_the_runner_on_a_bare_profile(self):
+        # issue #6: a new title starts from a stock preset with no override rows. Every shipped titles/*preset*.env must compose
+        # through check_final on its own (the kyty preset carried KYTY_EOP_TIMESTAMPS=gpu, which gpu_profile_ban refuses).
+        root = os.path.abspath(os.path.join(HERE, ".."))
+        presets = sorted(f for f in os.listdir(os.path.join(root, "titles")) if f.endswith(".env") and "preset" in f)
+        self.assertIn("kyty-preset.env", presets)
+        for f in presets:
+            d = tempfile.mkdtemp()
+            self.addCleanup(shutil.rmtree, d, True)
+            gd = os.path.join(d, "games", "PPSA00001"); os.makedirs(gd)
+            with open(os.path.join(gd, "game.tsv"), "w") as fh: fh.write(
+                "title_id\tPPSA00001\nname\tBare\nbuild\t01.001\teboot=0123456789abcdef\npackage\t01.001\ngpu\tkyty\n"
+                "canonical_lineage\tlin1\npreset\ttitles/%s\n" % f)
+            env = dict(NPS5_GAMES_DIR=os.path.join(d, "games"), NPS5_PUBLIC_DIR=d, NPS5_SCRATCH=os.path.join(d, "s"), NPS5_SELF_MEM_LIMIT_MB="18944",
+                       NPS5_RUN_REASON="stock preset test", NPS5_KK_ICD="/kk/icd.json", NPS5_ANYPS5_BUILD="/any/build-arm64", NPS5_KYTY_DIR="/kyty",
+                       NPS5_BREW_PREFIX="/brew")
+            try:
+                plan = run.compose(*run.parse_args(["PPSA00001", "--bin", "/x/native"]), env)
+            except run.Refuse as e:
+                self.fail("stock preset %s is refused by the runner (rc %s): %s" % (f, e.code, e))
+            self.assertEqual(plan.layers.get("KYTY_PIPELINE_JOURNAL"), "preset", f)    # the preset really was applied
+            for k in run.PROFILE_BAN:
+                self.assertIn(plan.env.get(k, "0"), ("", "0"), (f, k))
+            self.assertNotEqual(plan.env.get("KYTY_EOP_TIMESTAMPS"), "gpu", f)
+
     # words a release must never turn on by itself: the flight recorder is compiled in and OFF for players, the object tracer and the
     # framerate hotkey are opt-in, and playtest cheats are not a feature of any release (the player's own --env can still set them)
     OFF_BY_DEFAULT = ("KYTY_FLIGHTREC", "NPS5_APEDIAG", "NPS5_APEDIAG_FILE", "NPS5_APEDIAG_IDS", "NPS5_FRAMERATE_HOTKEY",

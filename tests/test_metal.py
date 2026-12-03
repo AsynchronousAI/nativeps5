@@ -874,8 +874,15 @@ class Mesh(unittest.TestCase):
 
 class DigestAliases(unittest.TestCase):
     """folfix (2026-11-27): the 5 mesh-twin rows named a program digest (Kyty v1.2.3 record) that no v1.4 cache holds ("not in programs.bin").
-    games/<id>/metal-digests.tsv reads the old digest as the new one; the sha256 of our text still decides."""
-    setUp, tearDown = GfxClasses.setUp, GfxClasses.tearDown
+    games/<id>/metal-digests.tsv reads the old digest as the new one; the sha256 of our text still decides.
+    The rows are g16 rows, so the GPU class is pinned to g16 (issue #6): on a g17 Mac (M5) the detected class left every row
+    "listed for other GPUs only" and the counts came out (0, 0)."""
+    tearDown = GfxClasses.tearDown
+    CLASS = "g16@os26"
+
+    def setUp(self):
+        GfxClasses.setUp(self)
+        self.env.update(NPS5_METAL_CLASS=self.CLASS, NPS5_DEV="1")
     lst, texts = GfxClasses.lst, GfxClasses.texts
     OLD = "9" * 32                                           # a digest no cache holds; DG[1].hex() is the one the "v1.4" cache has
 
@@ -925,6 +932,13 @@ class DigestAliases(unittest.TestCase):
         self.assertEqual((st["written"], st["skipped"]), (0, 1), st)
         self.assertNotIn("not in programs.bin", st["reasons"])
         self.assertEqual(st["reasons"], {"text differs from the verified pair": 1})
+
+    def test_the_g16_rows_apply_only_on_g16_whatever_mac_runs_the_test(self):
+        self.alias_file("alias\t%s\t%s\n" % (self.OLD, DG[1].hex()))
+        for host, want in (("g16@os26", (1, 0)), ("g16@os27", (1, 0)), ("g17@os27", (0, 0)), ("g18@os27", (0, 0))):
+            st = metal.generate_gfx(self.lst([self.old_row()]), self.prog, self.kkdir, self.out, dict(self.env, NPS5_METAL_CLASS=host),
+                                    out=io.StringIO())
+            self.assertEqual((st["written"], st["skipped"]), want, (host, st))
 
     def test_the_shipped_astro_table_is_well_formed_and_names_the_mesh_digest(self):
         d = os.path.join(HERE, "..", "games", "PPSA21564")
