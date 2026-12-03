@@ -1,0 +1,66 @@
+title_id	PPSA01325
+name	ASTRO's PLAYROOM
+build	01.905.000	eboot=8572cc581114dd71	size=73111102
+package	01.905.000
+stage	S0
+gpu	kyty
+preset	titles/kyty-preset.env
+window	1920x1080
+direct_mem_mib	13824
+gpu_profile_ban	on
+run_secs	default=150	max=300
+blank_fail_s	150
+stall_fail_s	180
+cache	kind=journal	dir=player	app_ver=01.905.000	limit_mb=896
+
+env	NPS5_GPU=kyty	gpu=kyty	back end selector word
+env	KYTY_EOP_TIMESTAMPS=cbtime	gpu=kyty	record-time clocks instead of the preset counter-heap timestamps (refused by the env_forbidden row below)
+env	KYTY_VRAM_BUDGET_MB=6144	gpu=kyty	GPU memory budget: the default was 10.4 GiB and the process reached the 18944 MiB self limit after about 2.5 minutes (same value as PPSA21564 on a 24 GB Mac)
+env	KYTY_TEX_MIP_SKIP=2	gpu=kyty	large sampled textures start two levels down, as for PPSA21564
+env	KYTY_RT_BUDGET_GUARD=1	gpu=kyty	RT dispatches skipped while lanes exhaust the BVH node budget
+env	NPS5_KYTY_ALIAS_TRIM_MS=1000	gpu=kyty	alias views no longer count twice in the footprint (Untagged guest memory reached 9.7 GB at the first level load)
+env	KYTY_TEXTURE_RESIDENT_TRIM=1	gpu=kyty	memory; the texture mip skip above needs it
+env	KYTY_FOOTPRINT_GOVERNOR=1	gpu=kyty	above 86 % of the self memory limit the GC budget is scaled down so stale resources go before the exit-86 guard; the limit itself is not raised
+env	KYTY_PIPELINE_SKIP=0	gpu=kyty	draws always wait for their pipeline: with 1 a draw whose pipeline is still compiling is skipped, and when that is a lighting pass the whole frame's lighting breaks until it is built
+env	kk_fake_depth_bounds=true	-	as PPSA21564: KosmicKrisp: Metal has depth bounds only on the newest GPU family
+env	KK_MSL_COMPRESS=1	-	as PPSA21564: smaller Metal source
+env	NPS5_TS_POOL_MAX=48	gpu=kyty	as PPSA21564: timestamp pool size
+env	NPS5_CACHE_STABLE_DIR=1	gpu=kyty	as PPSA21564: cache dir named by title + gpu + hardware class only: an update keeps the player's compiled caches (Kyty / KosmicKrisp revalidate their own stores) instead of opening an empty dir and preparing ~1300 pipelines again; a missing dir is cloned from the newest older one (cachekey-2026-11-25)
+env	KYTY_OCCLUSION_QUERY_DRAW_SKIP=1	gpu=kyty	as PPSA21564: skip query-only draws while occlusion results are synthetic
+env	NPS5_VFS_DIRCACHE=1	-	as PPSA21564: per-directory listing cache for case-insensitive file lookups
+env	KYTY_BUFFER_RANGE_FIXES=1	gpu=kyty	as PPSA21564: 
+env	KYTY_HANG_WATCHDOG=0	gpu=kyty	as PPSA21564: off
+env	KYTY_DRAW_PREP_SPIN_US=10	gpu=kyty	as PPSA21564: release settings
+env	KYTY_DRAW_PREP_COLD_SPIN_US=5	gpu=kyty	as PPSA21564: release settings
+env	KYTY_PIPELINE_CACHE_SAVE_QUIET_S=5	gpu=kyty	as PPSA21564: pipeline cache saves
+env	KYTY_PIPELINE_CACHE_SAVE_MIN_NEW=8	gpu=kyty	as PPSA21564: pipeline cache saves
+env	KYTY_PIPELINE_CACHE_SAVE_ON_TERM=1	gpu=kyty	as PPSA21564: save on terminate
+env	KK_COMPILE_STATS=10	gpu=kyty	as PPSA21564: diagnostics
+env	KYTY_RT_LOAD_HOLD=0	gpu=kyty	no software-RT hold while a level streams: Playroom streams its map in pieces, so the hold skipped thousands of RT dispatches at the same spots and the lighting broke there (tested: fixes it). PPSA21564 keeps 1 for its level-entry GPU stalls
+env	KYTY_SAVE_LOAD_QUIET_S=20	gpu=kyty	as PPSA21564: no periodic cache save during or within 20 s after a level load
+env	KK_PIPELINE_ARCHIVE_FLUSH_N=4096	gpu=kyty	as PPSA21564: KosmicKrisp archive written at exit, not mid level start (a crash loses that session's new entries)
+env	KK_PIPELINE_ARCHIVE_FLUSH_S=1800	gpu=kyty	as PPSA21564: (same; `nps5 cache prepare` passes the old 32 / 10 s)
+env	KYTY_FPS_LIMIT_MILLI=auto	gpu=kyty	as PPSA21564: frame cap from the window's display: fixed R Hz -> R/n, adaptive (ProMotion) -> none; presents stay immediate
+env	KYTY_FAULT_CLASS=1	gpu=kyty	as PPSA21564: learned read class per guest page: pages the CPU polls every frame stay readable (fewer fault waits)
+env	KYTY_CLEAN_PAGE=1	gpu=kyty	as PPSA21564: a store to a page whose GPU bytes are already published skips the drain
+env	KYTY_NATIVE_INDIRECT_MESH=1	gpu=kyty	as PPSA21564: the per-frame indirect mesh draw is converted on the GPU instead of the CP waiting for its argument record (Apes p50 34.4/34.3 -> 32.9 ms, CP commit 31 -> 17 ms; Sky Garden neutral; c2design-2026-11-26 section 7)
+env	KYTY_ALIAS_REBUILD_PARTIAL=1	gpu=kyty	as PPSA21564: a partly owned render target is rebuilt only in the blocks it does not own (Sky Garden tiler traffic 2.4 -> 1.8-2.0 GB/s)
+env	KYTY_CP_LEAD_MAX_MS=16	gpu=kyty	as PPSA21564: the command processor runs at most 16 ms ahead of the GPU (Sky Garden: moving mean -3.5 ms, p90 -6.5 ms, frames over 70 ms -55 %)
+env	KYTY_DEPTH_FEEDBACK_USAGE=0	gpu=kyty	as PPSA21564: depth targets keep their lossless compression (about -2 ms GPU per frame in the rpass A/B/A; in every best-stack run since 2026-11-19); the Kyty default is on, so the word must be set
+env	KYTY_ALIAS_REBUILD_PRESERVE_TIGHT=1	gpu=kyty	as PPSA21564: a partial render-target rebuild moves only the blocks it owns (tiler bytes -14 %; bit-exact: 300 unit cases, 1,793 GPU compares)
+env	KYTY_COMPUTE_IMAGE_COPY=1	gpu=kyty	as PPSA21564: a guest compute pass proven to copy one whole surface becomes a native image copy (tiler traffic -31 %; bit-exact: 473 kernel + 289 image GPU compares)
+env	KYTY_SUBRES_CONTAINS=1	gpu=kyty	as PPSA21564: image subresources compared by containment (upstream KytyPS5 #2410)
+env	KYTY_DEPTH_GROW_RECREATE=1	gpu=kyty	as PPSA21564: a depth target narrower than the request is recreated (upstream KytyPS5 #2417)
+env	KYTY_FAULT_HOST_READBACK=1	gpu=kyty	as PPSA21564: a write fault on GPU bytes whose writers completed copies them on the host instead of waiting for the GPU backlog (fewer CPU stalls; no frame-rate gain measured)
+env	KYTY_PIPELINE_TAKE_TIMEOUT_MS=8000	gpu=kyty	as PPSA21564: a draw waits at most 8 s for a pipeline build that never returns, then is skipped until it does (freeze seen once, 2026-11-22)
+env	KYTY_PIPELINE_LIST_TWINS=1	gpu=kyty	as PPSA21564: the list replay (prepare and launch phase) also builds each list pipeline in its other mip-statistics form (instrumented <-> plain pixel module): a draw picks the form from its bound images, so the form the list did not record compiled in play (hoover_beach: 32 pipelines every launch); needs a Kyty with the switch (938e8952f), older builds ignore it
+env	KYTY_CLOSE_SAVE_TIMEOUT_MS=5000	gpu=kyty	as PPSA21564: closing the window exits within 5 s even if the pipeline cache save is stuck
+env	NPS5_QOS_GPU=rt	gpu=kyty	as PPSA21564: the GPU-feeding threads run at real-time priority (Sky Garden A/B/A on an M5: mean frame time 41.7 / 38.9 / 41.1 ms, -6.1 %, game speed 98-99 %)
+env	KYTY_PIPELINE_FAST_FIRST=1	gpu=kyty	fast first compile (PPSA21564 uses it; the preset has 0)
+env	ASTROHYBRID_CACHE_TITLE_ID=PPSA01325	gpu=kyty	cache id: without it Kyty ignores the pipeline list ("no title id")
+env	NPS5_WINDOW_TITLE_NAME=AstrosPlayroom	-	window title label
+env	KYTY_PIPELINE_CACHE_SAVE_INTERVAL_S=20	gpu=kyty	pipeline cache saves
+env	KYTY_METALFX_PASS=eb87b8b7c526169d:playroom	gpu=kyty	MetalFX temporal on Playroom's TaaLite resolve (pixel shader eb87b8b7c526169d, layout playroom; the game renders at the output size)
+env	KYTY_METALFX_AA=1	gpu=kyty	the temporal resolve at its own size (anti-aliasing, no scaling): Playroom renders at the output size, so there is nothing to upscale
+env	KYTY_METALFX_MAX_IN_W=4096	gpu=kyty	largest input width the temporal scaler takes (Playroom: 3840 at 4K output)
+env_forbidden	KYTY_EOP_TIMESTAMPS=gpu	Metal counter heaps kernel-panicked the Mac
