@@ -41,6 +41,21 @@ Game note. No game data is here and none is accepted; you need your own dump ([C
    while you play the first time: expect stutter for several minutes, and a first run that is slow to reach its first level. Quit with
    the window's close button; the caches are saved on the way out.
 
+### From the package instead of a folder
+
+SAROS also runs straight from its debug/fake-signed package (`EP9000-PPSA07631_00-...pkg`, 84 GB on disk against 153 GB
+extracted), the way the EU build of ASTRO BOT does ([PPSA21567](../PPSA21567/README.md)). Nothing in this profile changes: the
+source is the package when `PKG` and `PKGFSD` are set in `titles/PPSA07631.env` (or the ENV words `NPS5_PKG`, `NPS5_PKGFSD`), else
+the folder ([titles/README.md](../../titles/README.md)).
+
+1. Copy the executables out and unwrap them: the package holds 41 SELF files (`eboot.bin`, `sce_module/*.prx`, `prx/*.prx`, not
+   `sce_sys/about/right.sprx`). Read them through `nps5-pkgfsd` and unwrap each with ps5recomp `selfunwrap` to the same path under
+   your app0 folder. The SELF of `eboot.bin` is the one in `game.tsv` (`eboot=` and `size=`).
+2. `tools/pkgref_stubs.py <nps5-pkgfsd> <pkg> <app0> --cache-dir <index dir>` (ps5recomp) writes a stub for each of the other
+   266 files and copies `param.json` and the pictures to `sce_sys/`. The folder is about 224 MB.
+3. `nps5 build <app0>` as in step 2 above, then `titles/PPSA07631.env` with `APP0=<app0>`, `PKG=<pkg>`, `PKGFSD=<nps5-pkgfsd>`,
+   `PKG_CACHE_DIR=<index dir>`. `scripts/nps5 run PPSA07631 --dry-run` prints `app0 source: package ...`.
+
 ## What the profile needs and why
 
 | Setting | Why |
