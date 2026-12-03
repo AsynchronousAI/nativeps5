@@ -1,13 +1,13 @@
 # Record of the no-game-code proof and the reproduction of metal-shaders.tsv (scripts/nps5_check.py needs it for a per-class list).
 # Hashes, layout numbers and per-class verdicts only; the public generator (kyty_msl_dump --mode of the emitter below) regenerated
 # every row's text sha256-exact from a program cache (nps5 cache metal <id> --reproduce), so no text has to be shipped.
-sha256=dd9deac001d32bd1c4c66f6ca2851d1bf1f2397de2a4176feddfeb5d9c5fc380
+sha256=d78a749d4c096f886c734ae8cf81f6138b43045a16a530230f2cb39a1ca22e0f
 result=verify: hashes and layout numbers only, no shader text
 title=PPSA21564 01.007.000
-reproduced=141 of 141
-class cs *: 72 of 72
-class cs g16: 27 of 27
-class cs g17: 40 of 40
+reproduced=135 of 135
+class cs *: 68 of 68
+class cs g16: 26 of 26
+class cs g17: 39 of 39
 class cs g18: 2 of 2
 emitter=c08648a2221712ace47798a8a74f19c67ff4bcc7 nps5-kyty v1.2.3-dev-msl (local; v1.2.2 5091f4bb + meshpath mesh emission + spill + heavypairs vsmodes 23e30420 + meshspill mode token)
 evidence=class rows: autoval VERIFIED on every pipeline of the key AND timed FASTER on that GPU class (M6 cloud -> g18, M4 Pro laptop -> g16)
@@ -15,3 +15,4 @@ date=2026-11-25
 # 2026-12-01 (aeushaders2, PPSA21567 01.019): 79 rows of the 01.007 list are carried unchanged (reproduced from the 01.007 cache, record above); + 6 new eu19 rows (g16 3, g17 3) reproduced sha256-exact by `nps5 cache metal PPSA21567 --reproduce` on the box 3 deny-fixed 01.019 cache (list-A4 prepare 2026-12-01, kyty v145 b19b30768, kk-folfix). reproduced=85 of 85 = 79 + 6.
 # 2026-12-01 (aeucompute2, PPSA21567 01.019): + 56 new eu19-aeuc2 compute rows (g17 36, g16 20) reproduced sha256-exact by `nps5 cache metal PPSA21567 --reproduce` on the box 3 list-A4 prepare with their guests denied (kyty v145 b19b30768, kk-folfix): class cs g17 40 of 40, g16 27 of 27, * 68 of 72 there (4 carried 01.007 rows not in the 01.019 programs.bin, reproduced from the 01.007 cache, record above). reproduced=141 of 141 = 85 + 56.
 # 2026-12-01 (v146rc-pre): comment lines re-wrapped for the list checker (no semicolons, <= 200 chars) and the 20 g16 aeuc2 rows name their evidence eu19-aeuc2-ceval-g17-deny (column limit 48), no key, text or class change; sha256 above updated.
+# 2026-12-03 (cscapdeny, USER check then pull): 6 compute rows removed (exact rule failed on real captured 01.019 inputs, tests/data/cscap_dropped.tsv), no text changed, 135 of 135.

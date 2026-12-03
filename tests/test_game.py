@@ -627,6 +627,49 @@ class AstroComputeAliasRowTests(unittest.TestCase):
         self.assertEqual([r[7] for r in self.rows() if r[2] == "68d59c988691ec1a"], ["g17"])    # ef0b2622's alias stays g17 only (slower on g16)
 
 
+class AstroCscapDenyTests(unittest.TestCase):
+    """cscapdeny 2026-12-03 (USER "check then pull"): compute rows whose exact rule failed on real captured 01.019 inputs
+    (tests/data/cscap_dropped.tsv, tier CSCAP) are out of BOTH ASTRO lists for their class, no other row serves the pulled text on
+    that class, the presence manifest says why, and the guest sidecar keeps a key only while a row still uses it."""
+    REASON = "off:dropped-correctness:cscapdeny-1203"
+
+    @staticmethod
+    def dropped():
+        p = os.path.join(HERE, "data", "cscap_dropped.tsv")
+        return [l.split("\t") for l in open(p).read().splitlines() if l and not l.startswith("#")]
+
+    def test_data_shape(self):
+        d = self.dropped()
+        self.assertEqual(len(d), 6)
+        self.assertEqual(len({r[1] for r in d}), 5)                          # 5 texts, one of them on two classes
+        for r in d:
+            self.assertEqual(len(r), 6)
+            self.assertRegex(r[0], r"^[0-9a-f]{16}$")
+            self.assertRegex(r[1], r"^[0-9a-f]{64}$")
+            self.assertEqual(r[4], "CSCAP")
+
+    def test_rows_stay_out(self):
+        expand = lambda c: ("g16", "g17", "g18") if c == "*" else (c,)
+        for gid in ASTRO_IDS:
+            d = os.path.join(game.REPO, "games", gid)
+            rows = [l.split("\t") for l in open(os.path.join(d, "metal-shaders.tsv")).read().splitlines() if re.match(r"^[0-9a-f]{32}\t", l)]
+            exp = {tuple(l.split("\t")[1:4]) for l in open(os.path.join(d, "metal-expected.tsv")).read().splitlines() if l.startswith("compute\t")}
+            guests = {l.split("\t")[1] for l in open(os.path.join(d, "metal-guests.tsv")).read().splitlines() if l.startswith("cs\t")}
+            for key, sha, _mode, cls, _t, _w in self.dropped():
+                for c in expand(cls):
+                    self.assertFalse([r for r in rows if r[2] == key and r[7] in (c, "*")], (gid, key, c))
+                    self.assertFalse([r for r in rows if r[3] == sha and r[7] in (c, "*")], (gid, sha[:8], c))    # no alias row serves the text
+                    if any(e[0] == key for e in exp):
+                        self.assertIn((key, c, self.REASON), exp, (gid, key, c))
+                self.assertEqual(key in guests, any(r[2] == key for r in rows), (gid, key))
+
+    def test_sibling_perm_of_the_spec_mismatch_guest_still_ships(self):
+        """7db3d851 has two keys; only the layout-fit perm failed, the other perm passed on the same capture and keeps its * row."""
+        for gid in ASTRO_IDS:
+            rows = [l.split("\t") for l in open(os.path.join(game.REPO, "games", gid, "metal-shaders.tsv")).read().splitlines() if re.match(r"^[0-9a-f]{32}\t", l)]
+            self.assertEqual([r[7] for r in rows if r[2] == "8520f8897060e959"], ["*"], gid)
+
+
 
 class AstroBestRowsTests(unittest.TestCase):
     """bestrows 2026-11-27 (USER): 5 g16 rows from the BEST / foliage candidate set (emitter modes only) and 3 g18 rows of g16 rows that are FASTER on M6."""

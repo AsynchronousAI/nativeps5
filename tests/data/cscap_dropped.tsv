@@ -1,0 +1,10 @@
+# cscapdeny 2026-12-03 (USER "check then pull"): compute rows removed from games/PPSA21564 and PPSA21567 metal-shaders.tsv. Hashes only.
+# Columns: kk_key sha256 mode class tier reason. Tier CSCAP = the exact rule failed on real captured 01.019 inputs (cscap019 replay on box 3, M5):
+# written words differ at ulp 0 against KosmicKrisp's kernel, the rerun of our kernel matches itself (deterministic), the KK A-vs-A control matches.
+# The same texts pass on synthetic seeded inputs. A g16 row whose only evidence was the failing g17 verdict leaves with it.
+f32f3d8abd389644	493db19a01351825108398173c482e996fc8f40345c883cf1b03c519efc0a901	base	*	CSCAP	sample 1 of 2: 73 of 14664 written words differ
+f98c9128fe93ce2c	fe7a4ce23f051241ea9a2b30c45c7f2eae8107b08504aefdb9eda52eff397d63	base	*	CSCAP	sample 0 of 2: 28 of 34200 written words differ
+deb5f1c129b1b417	2e1cda4f166020e6ef4bd4dfc194cf7b19e5211a6d0f4b0faa6ce4e7f3b9cd99	base	*	CSCAP	2 of 2 samples: 3697 of 15900 and 1285 of 7992 written words differ
+24df4094fcf6222e	34d751532c1880754cb8aeefab6121f4c6edc4e8c38d80e6d4e9fc7f82711e46	base	*	CSCAP	2 of 2 samples: 369 and 371 of 14664 written words differ (capture has no spec id, layout-fit perm)
+0da06718927667ab	33affee6d7f88b9e2874912de11a23bde53fcdc204a3253fd6fff289b2071826	base	g17	CSCAP	sample 0 of 2: 2028 of 18240 and 3558 of 24320 written words differ on two buffers
+0da06718927667ab	33affee6d7f88b9e2874912de11a23bde53fcdc204a3253fd6fff289b2071826	base	g16	CSCAP	g16 row shipped on the g17 verdict only (m4-matched-untimed), that verdict now fails
