@@ -216,17 +216,19 @@ class CustomShaders(unittest.TestCase):
         self.assertEqual(sorted(eu), ["g16@os27", "g17@os27", "g18@os27"])
         # aeucompute2 (2026-12-01): g17 raised by the union run (new compute rows): 106 kernels matched, 21 compute overrides used
         self.assertEqual({c: (r["route"], r["min_kernels_matched"], r["min_pairs_matched"]) for c, r in eu.items()},
-                         {"g16@os27": ("underwater_aerial_garden", 63, 100), "g18@os27": ("underwater_aerial_garden", 64, 100),
+                         {"g16@os27": ("underwater_aerial_garden", 101, 100), "g18@os27": ("underwater_aerial_garden", 64, 100),
                           "g17@os27": ("underwater_aerial_garden", 101, 100)})      # cscapdeny (2026-12-03): kernel floors followed the pulled compute rows
-        for c, old in (("g16@os27", "68 -> 63"), ("g18@os27", "68 -> 64"), ("g17@os27", "106 -> 101")):
+        for c, old in (("g18@os27", "68 -> 64"), ("g17@os27", "106 -> 101")):
             self.assertIn("FLOOR FOLLOW 2026-12-03 (cscapdeny", eu[c]["reason"])
             self.assertIn("kernels matched " + old, eu[c]["reason"])
         # distinct + tolerance (USER 2026-12-01): graphics use >= 53 (noise band 53..57) AND 22 distinct pairs; compute strict
         self.assertEqual((eu["g17@os27"]["min_compute_used"], eu["g17@os27"]["min_gfx_used"]), (21, 53))
         self.assertEqual((eu["g17@os27"]["min_compute_distinct"], eu["g17@os27"]["min_gfx_distinct"]), (None, 22))
-        for c in ("g16@os27", "g18@os27"):
-            self.assertEqual((eu[c]["min_compute_distinct"], eu[c]["min_gfx_distinct"]), (None, None))
-        self.assertEqual(G.custom_rows(list(eu.values()), "g16@os27", "underwater_aerial_garden")[0][0]["min_gfx_used"], 0)
+        self.assertEqual((eu["g18@os27"]["min_compute_distinct"], eu["g18@os27"]["min_gfx_distinct"]), (None, None))
+        # v1.4.7: the g16 row is emitted (shadergate.py floors) from the RC cold prepare + 2 player-path runs, never 0 / 0 again
+        g16 = eu["g16@os27"]
+        self.assertEqual((g16["min_compute_used"], g16["min_gfx_used"], g16["min_compute_distinct"], g16["min_gfx_distinct"]), (20, 71, 20, 36))
+        self.assertIn("EMITTED 2026-12-03 by shadergate.py floors", g16["reason"])
 
     def test_distinct_and_tolerance(self):
         """USER 2026-12-01: all baseline distinct pairs must fire AND the use count must reach the low end of the noise band."""
