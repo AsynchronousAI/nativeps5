@@ -13,6 +13,10 @@ nps5canon/1 = sha256( "nps5canon/1\\n" + u16 e_type + u16 e_machine + u64 e_entr
                      + for each PT_LOAD / PT_SCE_RELRO / PT_SCE_DYNLIBDATA header with filesz > 0, in table order: its filesz bytes )
 Section headers, signatures, digests and the SELF's own header are left out on purpose: they are what differs between forms.
 A SELF segment that is still compressed or encrypted cannot be read; that dump gets no canonical ID (and says why).
+The SELF side follows ps5recomp's unwrapper (pkg/elfloader/self.go ExtractELFFromSELF) on every rule that decides which bytes are
+taken: the ELF header after the entry table (else the first ELF magic after it, else anywhere past byte 0), the first entry with
+blocks, data inside the file and a non-zero size for a segment, x86-64 only. A file that names an unwrapped image far larger than
+itself (a corrupt program-header table) gets no ID instead of a huge allocation.
 
 Files are mapped and package members are read in ranges (pkgsource.PkgReader); only unwrap_sha256 builds the unwrapped
 image in memory (the size of the ELF), once per file (the per-machine cache remembers every result)."""
@@ -27,6 +31,8 @@ SELF_HDR, SELF_ENT = 0x20, 0x20
 PROP_ENCRYPTED, PROP_COMPRESSED, PROP_BLOCKS = 1 << 1, 1 << 3, 1 << 11
 CHUNK = 1 << 22
 CACHE_NAME = "buildid-cache.json"
+EM_X86_64 = 62
+UNWRAP_SLACK = 64 << 20        # the unwrapped ELF is at most about the SELF's size (padding between segments); never 2x + this
 
 
 class Unreadable(Exception):
@@ -88,27 +94,62 @@ def _segments_elf(r):
     return (e_type, e_machine, e_entry, ph), segs
 
 
+def _find(r, needle, start):
+    """First offset >= start of `needle` in the reader, or -1 (read in chunks; a package member is not mapped)."""
+    pos = max(0, start)
+    while pos < r.size:
+        k = min(CHUNK, r.size - pos)
+        i = r.read(pos, k).find(needle)
+        if i >= 0:
+            return pos + i
+        if pos + k >= r.size:
+            break
+        pos += k - (len(needle) - 1)
+    return -1
+
+
+def _elf_offset(r, n):
+    """Where the SELF's ELF header is, as ps5recomp's unwrapper finds it: after the 16-aligned entry table, else the first ELF
+    magic from there on, else the first one in the file past byte 0. Raises Unreadable."""
+    eoff = (SELF_HDR + n * SELF_ENT + 0xF) & ~0xF
+    if eoff + 64 <= r.size and r.read(eoff, 4) == ELF_MAGIC:
+        return eoff
+    i = _find(r, ELF_MAGIC, eoff) if eoff < r.size else -1
+    if i < 0:
+        i = _find(r, ELF_MAGIC, 0)
+        if i <= 0:
+            raise Unreadable("SELF without an ELF header")
+    if i + 64 > r.size:
+        raise Unreadable("SELF's ELF header is truncated")
+    return i
+
+
+def _self_entry(ents, idx, size):
+    """The SELF entry ps5recomp's unwrapper takes for program header `idx`: the first one with blocks for that index whose
+    data starts inside the file and is not empty. -> (props, offset, size) or None."""
+    for props, off, fsz, _msz in ents:
+        if props & PROP_BLOCKS and ((props >> 20) & 0xFFFF) == idx and off < size and fsz:
+            return props, off, fsz
+    return None
+
+
 def _segments_self(r):
     hdr = r.read(0, SELF_HDR)
     n = struct.unpack_from("<H", hdr, 0x18)[0]
     if n == 0 or n > 4096:
         raise Unreadable("SELF entry count %d" % n)
     ents = [struct.unpack_from("<QQQQ", r.read(SELF_HDR + i * SELF_ENT, SELF_ENT)) for i in range(n)]
-    eoff = (SELF_HDR + n * SELF_ENT + 0xF) & ~0xF
+    eoff = _elf_offset(r, n)
     e = r.read(eoff, 64)
-    if e[:4] != ELF_MAGIC:
-        raise Unreadable("SELF without its ELF header after the entry table")
     e_type, e_machine, e_entry, phoff, phes, phnum = _ehdr(e)
+    if e_machine != EM_X86_64:
+        raise Unreadable("SELF's ELF is not x86-64")
     ph = _phdrs(r.read(eoff + phoff, phes * phnum), phes, phnum)
-    by_index = {}
-    for props, off, fsz, _msz in ents:
-        if props & PROP_BLOCKS:
-            by_index.setdefault((props >> 20) & 0xFFFF, (props, off, fsz))
     segs = []
     for i, p in enumerate(ph):
         if p[0] not in LOADABLE or not p[5]:
             continue
-        hit = by_index.get(i)
+        hit = _self_entry(ents, i, r.size)
         if hit is None:
             raise Unreadable("SELF has no data entry for loadable segment %d" % i)
         props, off, fsz = hit
@@ -157,12 +198,12 @@ def identify(r):
     out = dict(sha256=file_sha256(r), canon=None, form=None, problem=None, unwrap_sha256=None)
     try:
         out["canon"], out["form"] = canonical(r)
-    except (Unreadable, struct.error) as e:
+    except (Unreadable, struct.error, OverflowError, MemoryError) as e:
         out["problem"] = str(e) or type(e).__name__
     if out["form"] == "self":
         try:
             out["unwrap_sha256"] = unwrap_sha256(r)
-        except (Unreadable, struct.error):
+        except (Unreadable, struct.error, OverflowError, MemoryError):
             pass
     return out
 
@@ -177,9 +218,7 @@ def unwrap_sha256(r):
     if n > 4096 or SELF_HDR + n * SELF_ENT > r.size:
         raise Unreadable("SELF entry table")
     ents = [struct.unpack_from("<QQQQ", r.read(SELF_HDR + i * SELF_ENT, SELF_ENT)) for i in range(n)]
-    eoff = (SELF_HDR + n * SELF_ENT + 0xF) & ~0xF
-    if eoff + 64 > r.size or r.read(eoff, 4) != ELF_MAGIC:
-        raise Unreadable("SELF without its ELF header after the entry table")
+    eoff = _elf_offset(r, n)
     ehdr = bytearray(r.read(eoff, 64))
     _t, _m, _e, phoff, phes, phnum = _ehdr(bytes(ehdr))
     pstart, pend = eoff + phoff, eoff + phoff + phnum * phes
@@ -189,6 +228,8 @@ def unwrap_sha256(r):
     ph = [(i, struct.unpack_from("<I", table, i * phes)[0], struct.unpack_from("<Q", table, i * phes + 8)[0],
            struct.unpack_from("<Q", table, i * phes + 32)[0]) for i in range(phnum)]
     size = max([pend - eoff] + [o + f for _i, _t2, o, f in ph] + [64])
+    if size > 2 * r.size + UNWRAP_SLACK:
+        raise Unreadable("SELF program headers name a %d-byte image (the file has %d bytes)" % (size, r.size))
     out = bytearray(size)
     out[0:64] = ehdr
     if phoff + phnum * phes <= size:
@@ -196,14 +237,14 @@ def unwrap_sha256(r):
     out[40:48] = bytes(8); out[60:64] = bytes(4)
 
     def seg(idx, fsz):
-        for props, off, efs, _ms in ents:
-            if not props & PROP_BLOCKS or ((props >> 20) & 0xFFFF) != idx or off >= r.size or efs == 0:
-                continue
-            end = min(off + efs, r.size)
-            if fsz and end - off > fsz:
-                end = off + fsz
-            return off, end - off
-        return None
+        hit = _self_entry(ents, idx, r.size)
+        if hit is None:
+            return None
+        _p, off, efs = hit
+        end = min(off + efs, r.size)
+        if fsz and end - off > fsz:
+            end = off + fsz
+        return off, end - off
     covered = []
     for pas in (0, 1):
         for idx, _typ, off, fsz in ph:
@@ -225,8 +266,12 @@ def unwrap_sha256(r):
             k = min(k, sl)
             out[off:off + k] = r.read(so, k)
             covered.append((off, off + k))
+    if not covered:
+        raise Unreadable("SELF holds no loadable segment data")
     if out[:4] != ELF_MAGIC:
         raise Unreadable("unwrapped image is not an ELF")
+    if struct.unpack_from("<H", out, 18)[0] != EM_X86_64:
+        raise Unreadable("unwrapped image is not x86-64")
     return hashlib.sha256(out).hexdigest()
 
 
@@ -263,6 +308,7 @@ def identify_cached(key, opener, cache_dir=None):
     """identify() of the reader opener() returns, remembered under `key` (a string that changes when the bytes may have:
     path + size + mtime, or package + member + package stat). opener is only called on a miss."""
     d = _load(cache_dir) if cache_dir else {}
+    key = FORMAT + "|" + key                                # a new ID format never reuses an old answer
     hit = d.get(key)
     if isinstance(hit, dict) and hit.get("sha256") and "canon" in hit and "unwrap_sha256" in hit:
         return hit

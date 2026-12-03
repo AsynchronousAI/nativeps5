@@ -116,6 +116,8 @@ def unwrap_like_ps5recomp(self_bytes):
     """Reference for unwrap_sha256: the ELF ps5recomp's ExtractELFFromSELF writes, built the plain way."""
     n = struct.unpack_from("<H", self_bytes, 0x18)[0]
     eoff = (0x20 + n * 0x20 + 0xF) & ~0xF
+    if self_bytes[eoff:eoff + 4] != b"\x7fELF":                              # self.go: the first ELF magic from there on
+        eoff = self_bytes.find(b"\x7fELF", eoff)
     eh = self_bytes[eoff:eoff + 64]
     phoff = struct.unpack_from("<Q", eh, 32)[0]; phes, phnum = struct.unpack_from("<HH", eh, 54)
     tab = self_bytes[eoff + phoff:eoff + phoff + phes * phnum]
@@ -126,11 +128,11 @@ def unwrap_like_ps5recomp(self_bytes):
     ents = [struct.unpack_from("<QQQQ", self_bytes, 0x20 + i * 0x20) for i in range(n)]
     covered = []
     for i, p in enumerate(ph):
-        e = next((e for e in ents if e[0] & 0x800 and (e[0] >> 20) & 0xFFFF == i), None)
+        e = next((e for e in ents if e[0] & 0x800 and (e[0] >> 20) & 0xFFFF == i and e[1] < len(self_bytes) and e[2]), None)
         if e and p[5]:
             out[p[2]:p[2] + p[5]] = self_bytes[e[1]:e[1] + p[5]]; covered.append((p[2], p[2] + p[5]))
     for i, p in enumerate(ph):
-        e = next((e for e in ents if e[0] & 0x800 and (e[0] >> 20) & 0xFFFF == i), None)
+        e = next((e for e in ents if e[0] & 0x800 and (e[0] >> 20) & 0xFFFF == i and e[1] < len(self_bytes) and e[2]), None)
         if e or not p[5] or any(p[2] >= a and p[2] + p[5] <= b for a, b in covered):
             continue
         so = eoff + p[2]
@@ -192,6 +194,47 @@ class Canonical(unittest.TestCase):
         self.assertIsNotNone(ident(write(self.d, "t/eboot.bin", self.e[:0x1100]))["problem"])
         self.assertIsNotNone(ident(write(self.d, "s/eboot.bin", b"\x54\x14\xf5\xee" + bytes(60)))["problem"])
         self.assertEqual(ident(write(self.d, "z/eboot.bin", b""))["canon"], None)
+
+    def test_elf_header_found_where_ps5recomp_finds_it(self):
+        # 16 bytes between the entry table and the ELF header (self.go searches for the magic): same build, same unwrap
+        s = bytearray(self_of(self.e, self.ph))
+        n = struct.unpack_from("<H", s, 0x18)[0]; eoff = (0x20 + n * 0x20 + 0xF) & ~0xF
+        s[eoff:eoff] = b"\0" * 16
+        for k in range(n):
+            o = struct.unpack_from("<Q", s, 0x20 + k * 0x20 + 8)[0]; struct.pack_into("<Q", s, 0x20 + k * 0x20 + 8, o + 16)
+        p = write(self.d, "pad/eboot.bin", bytes(s))
+        i = ident(p)
+        self.assertEqual(i["canon"], ident(self.elf)["canon"], i["problem"])
+        self.assertEqual(i["unwrap_sha256"], unwrap_like_ps5recomp(bytes(s)))
+
+    def test_empty_or_outside_entry_is_skipped_like_ps5recomp(self):
+        # an empty blocked entry for segment 0 before the real one: the unwrapper takes the next, so does the ID
+        s = bytearray(self_of(self.e, self.ph))                                    # entry 0 was the digest of segment 0
+        struct.pack_into("<QQQQ", s, 0x20, (0 << 20) | (1 << 11) | 0x4, len(s) + 100, 0, 0)
+        p = write(self.d, "emp/eboot.bin", bytes(s))
+        i = ident(p)
+        self.assertEqual(i["canon"], ident(self.elf)["canon"], i["problem"])
+        self.assertEqual(i["unwrap_sha256"], unwrap_like_ps5recomp(bytes(s)))
+
+    def test_corrupt_program_header_names_no_build_and_does_not_allocate(self):
+        s = bytearray(self_of(self.e, self.ph))
+        n = struct.unpack_from("<H", s, 0x18)[0]; eoff = (0x20 + n * 0x20 + 0xF) & ~0xF
+        struct.pack_into("<Q", s, eoff + 64 + 3 * 56 + 8, 1 << 62)              # the version blob "at" 4 EiB
+        i = ident(write(self.d, "huge/eboot.bin", bytes(s)))
+        self.assertIsNone(i["unwrap_sha256"])                                     # was a MemoryError out of nps5 run
+
+    def test_not_x86_64_has_no_id(self):
+        s = bytearray(self_of(self.e, self.ph))
+        n = struct.unpack_from("<H", s, 0x18)[0]; eoff = (0x20 + n * 0x20 + 0xF) & ~0xF
+        struct.pack_into("<H", s, eoff + 18, 0xB7)                                # aarch64
+        i = ident(write(self.d, "arm/eboot.bin", bytes(s)))
+        self.assertIsNone(i["canon"]); self.assertIsNone(i["unwrap_sha256"]); self.assertIn("x86-64", i["problem"])
+
+    def test_cache_answers_are_keyed_by_the_id_format(self):
+        cache = os.path.join(self.d, "cachef")
+        k = B.file_key(self.fself)
+        B._store(cache, {k: dict(sha256="x", canon="stale", unwrap_sha256=None)})   # an answer without the format in its key
+        self.assertEqual(B.identify_cached(k, lambda: B.FileReader(self.fself), cache)["canon"], ident(self.fself)["canon"])
 
     def test_cache_hit_skips_the_reader_and_a_change_misses(self):
         cache = os.path.join(self.d, "cache")
