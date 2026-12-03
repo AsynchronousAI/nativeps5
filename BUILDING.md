@@ -133,7 +133,7 @@ see [docs/reference/disk-space.md](docs/reference/disk-space.md). Shader caches 
 ## 7. Translate a title (needs your dump)
 
 ```sh
-../ps5recomp/bin/nps5 build "$NPS5_DUMPS_DIR/<title folder>" -o "$NPS5_SCRATCH/apps" -j 4
+scripts/nps5 build "$NPS5_DUMPS_DIR/<your dump: folder or .pkg>" -o "$NPS5_SCRATCH/apps" -j 4
 ```
 
 `nps5 build` translates `eboot.bin` in-process, compiles the runtime, links the native program and assembles a
@@ -148,7 +148,7 @@ bridge, which is expected. Translation of a large title takes about 11 minutes a
 ## 8. Run (needs your dump and a GPU)
 
 ```sh
-cp titles/example.env titles/<TITLE ID>.env      # set BIN (the translated native program), APP0 (your dump), GPU=kyty
+cp titles/example.env titles/<TITLE ID>.env      # set BIN (the translated native program), GAME (your dump: folder or .pkg), GPU=kyty
 scripts/nps5 run <TITLE ID> --dry-run            # prints the environment, the binary and the command; runs nothing
 scripts/nps5 run <TITLE ID> --scene title --until first-present+10 --class func
 scripts/nps5 run <TITLE ID> --scene title --until pic+10 --class func   # until a real picture (not a black or loading frame)

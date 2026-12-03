@@ -27,13 +27,14 @@ such a drive puts the app into that image and leaves a stand-in `<Name>.app` tha
 
 ```sh
 . scripts/nps5-env.sh
-python3 ../ps5recomp/tools/pkgref_stubs.py <nps5-pkgfsd> <your .pkg> <game folder>   # stub tree + eboot, modules, sce_sys
-../ps5recomp/bin/nps5 build "<game folder>" -o "$NPS5_SCRATCH/apps" -j 4
+scripts/nps5 build "<your .pkg>" -o "$NPS5_SCRATCH/apps" -j 4   # makes the game folder once, then builds from it
 cp titles/example.env titles/PPSA21567.env
 ```
 
-Set in `titles/PPSA21567.env`: `BIN` (the program `nps5 build` printed), `APP0` (the game folder), `GPU=kyty`, and
-`ENV="NPS5_PKG=<your .pkg> NPS5_PKGFSD=<nps5-pkgfsd>"`. `nps5-pkgfsd` is a separate GPL-3.0 program that reads files
+Set in `titles/PPSA21567.env`: `BIN` (the program `nps5 build` printed), `GAME=<your .pkg>` and `GPU=kyty`. nps5 recognises
+the package, makes and reuses the game folder (`$NPS5_SCRATCH/game/<package name>/app0`) and finds `nps5-pkgfsd` beside the
+toolkit (`../nps5-pkgfsd`), in `ps5recomp/bin` or on `PATH`. A game folder you made yourself with `tools/pkgref_stubs.py`
+(the v1.4.6 steps) keeps working with the `ENV="NPS5_PKG=... NPS5_PKGFSD=..."` words. `nps5-pkgfsd` is a separate GPL-3.0 program that reads files
 out of the package on demand ([packaging.md](https://github.com/computerguy526/nativeps5-recomp/blob/main/docs/m3/packaging.md)).
 Build time on box 3 (M5 Pro, `-j 4`): about 6 minutes for the v1.4.6 RC.
 

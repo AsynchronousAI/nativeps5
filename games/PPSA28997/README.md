@@ -28,7 +28,7 @@ Game note. No game data is here and none is accepted; you need your own dump ([C
 3. **Translate:** `nps5 build <app0> --profile PPSA28997` (the profile is found by title ID). About 345,000 functions, 36 unsupported-instruction
    stubs, about 4.5 minutes of emit, a 638 MB program. About 1,600 unresolved `sce::Np::CppWebApi` imports from `PSN.prx` are expected (online
    features); the engine profile sets `NPS5_UNRESOLVED_RET0=1`.
-4. **`titles/PPSA28997.env`** from `titles/example.env`: `BIN`, `APP0`, `GPU=kyty`. The log of a start must say "121 of 121 exports bound" and
+4. **`titles/PPSA28997.env`** from `titles/example.env`: `BIN`, `GAME` (your dump: folder or .pkg), `GPU=kyty`. The log of a start must say "121 of 121 exports bound" and
    "138 graphics NIDs bound"; fewer means the Kyty library lacks the title's route rows (see Known issues).
 5. **Run** `nps5 run PPSA28997 --scene play` (the Cross script). Without it the splash holds.
 6. **Warm the shader cache** by running once or twice with the same cache folder (see "Shader cache").

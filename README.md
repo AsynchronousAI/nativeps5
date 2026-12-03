@@ -125,8 +125,8 @@ From a fresh Mac to a running game. The steps are CPU only until the last one. T
 5. **Translate your dump** (about 11 minutes and several GB of scratch for ASTRO BOT):
 
    ```sh
-   ../ps5recomp/bin/nps5 build "$NPS5_DUMPS_DIR/<your dump folder>" -o "$NPS5_SCRATCH/apps" -j 4
-   cp titles/example.env titles/PPSA21564.env      # set BIN (the `native` program nps5 build printed), APP0 (your dump), GPU=kyty
+   scripts/nps5 build "$NPS5_DUMPS_DIR/<your dump: its folder or its .pkg>" -o "$NPS5_SCRATCH/apps" -j 4
+   cp titles/example.env titles/PPSA21564.env      # set BIN (the `native` program nps5 build printed), GAME (your dump: folder or .pkg), GPU=kyty
    ```
 
 6. **Prepare the shader cache** from the pipeline list shipped in `games/PPSA21564/` (the list holds keys and hashes only, no game code). It compiles the game's listed pipelines once (2,367 in the list; 1,259 of 1,260 built in about 90 seconds on an M4 Pro for the earlier, smaller list), so the first visit to a scene does not stutter:

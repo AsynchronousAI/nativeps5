@@ -29,7 +29,7 @@ Game note. No game data is here and none is accepted; you need your own dump ([C
    **Check the build log:** its `HLE imports` line must say `146 linked PRX` and `53 unresolved`. `0 linked PRX` means the game's own libc was
    not found, and the run then logs `Called unimplemented function '_Iswctype'` and stays black.
    Measured on an M5 Pro: about seven minutes (681,000 functions); the program is 776 MB.
-3. **Create `titles/PPSA07631.env`** from `titles/example.env`: `BIN` (the program `nps5 build` printed), `APP0` (your dump), `GPU=kyty`.
+3. **Create `titles/PPSA07631.env`** from `titles/example.env`: `BIN` (the program `nps5 build` printed), `GAME` (your dump: its folder or its .pkg), `GPU=kyty`.
 4. **The Unreal console-variable list (required).** The profile's cvar settings (below) and `NPS5_TITLE_RESOLUTION` need the title's cvar
    list (`NPS5_UECVAR_LIST`) made from your own eboot. `nps5 run PPSA07631` refuses to start (exit 78) when it is missing or not a file:
    without it the runtime only logs `need NPS5_UECVAR_LIST` and sets nothing, which showed as flicker, stalls and about 120 ms frames.
@@ -41,20 +41,15 @@ Game note. No game data is here and none is accepted; you need your own dump ([C
    while you play the first time: expect stutter for several minutes, and a first run that is slow to reach its first level. Quit with
    the window's close button; the caches are saved on the way out.
 
-### From the package instead of a folder
+### From your package instead of a folder
 
-SAROS also runs straight from its debug/fake-signed package (`EP9000-PPSA07631_00-...pkg`, 84 GB on disk against 153 GB
-extracted), the way the EU build of ASTRO BOT does ([PPSA21567](../PPSA21567/README.md)). Nothing in this profile changes: the
-source is the package when `PKG` and `PKGFSD` are set in `titles/PPSA07631.env` (or the ENV words `NPS5_PKG`, `NPS5_PKGFSD`), else
-the folder ([titles/README.md](../../titles/README.md)).
-
-1. Copy the executables out and unwrap them: the package holds 41 SELF files (`eboot.bin`, `sce_module/*.prx`, `prx/*.prx`, not
-   `sce_sys/about/right.sprx`). Read them through `nps5-pkgfsd` and unwrap each with ps5recomp `selfunwrap` to the same path under
-   your app0 folder. The SELF of `eboot.bin` is the one in `game.tsv` (`eboot=` and `size=`).
-2. `tools/pkgref_stubs.py <nps5-pkgfsd> <pkg> <app0> --cache-dir <index dir>` (ps5recomp) writes a stub for each of the other
-   266 files and copies `param.json` and the pictures to `sce_sys/`. The folder is about 224 MB.
-3. `nps5 build <app0>` as in step 2 above, then `titles/PPSA07631.env` with `APP0=<app0>`, `PKG=<pkg>`, `PKGFSD=<nps5-pkgfsd>`,
-   `PKG_CACHE_DIR=<index dir>`. `scripts/nps5 run PPSA07631 --dry-run` prints `app0 source: package ...`.
+Your dump of 01.005.002 works as a folder or as the debug/fake-signed package (`EP9000-PPSA07631_00-...pkg`, 84 GB on disk
+against 153 GB extracted); nothing in this profile changes. Set `GAME=<your .pkg>` in `titles/PPSA07631.env` and build with
+`scripts/nps5 build <your .pkg> -o <apps folder>`: nps5 makes the game folder once (about 224 MB: the 41 executables copied out as
+they are, a stub for each of the other 266 files, `sce_sys`), finds `nps5-pkgfsd` and reads the rest from the package
+([titles/README.md](../../titles/README.md)). `scripts/nps5 run PPSA07631 --dry-run` prints `game: ... (a package ...)` and
+`app0 source: package ...`. Whether the eboot inside is signed or unwrapped does not matter: the build row names the version by
+its content.
 
 ## What the profile needs and why
 
