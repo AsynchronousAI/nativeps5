@@ -1,0 +1,7 @@
+format	nps5-promotions	1
+# title	word=value	verdict	evidence (doc name + run tags, no paths)	decided	status	owner	note
+# Register of validated (or rejected) settings. Rules: docs/promotion.md. Check: python3 -I scripts/nps5lib/profdrift.py check <title>
+PPSA01325	NPS5_KYTY_TRACE=0	KEEP	playroom-2026-12-03 section 7; prlvl_hub1 (diagnostic word as PPSA21567, no codegen or cache key change)	2026-12-03	pending	prlvl	parity with PPSA21567
+PPSA01325	NPS5_KYTY_STATS=10	KEEP	playroom-2026-12-03 section 7; prlvl_hub1 (diagnostic word as PPSA21567, no codegen or cache key change)	2026-12-03	pending	prlvl	parity with PPSA21567
+PPSA01325	KYTY_FLIGHTREC_ALLTHREADS=1	KEEP	playroom-2026-12-03 section 7; prlvl_hub1 (diagnostic word as PPSA21567, no codegen or cache key change)	2026-12-03	pending	prlvl	parity with PPSA21567
+PPSA01325	MallocLargeCache=0	NEUTRAL	playroom-2026-12-03 section 7 (not A/B-ed on this title)	2026-12-03	optin	prlvl	PPSA21567/PPSA07631 KEEP; needs a footprint A/B here before the profile carries it

@@ -89,6 +89,25 @@ class T(unittest.TestCase):
         self.assertGreater(events, 50)
         self.assertEqual(held, set(), "a button is left held at the end")
 
+    # ---- PPSA01325: a level is a PS5 activity (game intent), not a -lvl argument (prlvl 2026-12-03)
+    def test_playroom_activity_scene_sets_the_game_intent(self):
+        repo = os.path.join(HERE, "..")
+        env = dict(self.env, NPS5_GAMES_DIR=os.path.join(repo, "games"), NPS5_RUN_REASON="unit test")
+        open(os.path.join(self.d, "titles", "PPSA01325.env"), "w").write("APP0=/dump\nBIN=/b/native\n")
+        tid, opts = run.parse_args(["PPSA01325", "--scene", "activity:world_a_01"])
+        plan = run.compose(tid, opts, env)
+        self.assertEqual(plan.env["NPS5_GAME_INTENT"], "launchActivity:activityId=world_a_01")
+        self.assertEqual(plan.args, ["-skipIntro"])                     # env: words are never title arguments
+        with self.assertRaises(run.Refuse):
+            run.compose(*run.parse_args(["PPSA01325", "--scene", "level:x"]), env)   # the ASTRO-only -lvl row is gone
+
+    def test_scene_env_words(self):
+        self.assertEqual(run.scene_env_words("-a env:K_1=v=w -b"), [("K_1", "v=w")])
+        self.assertEqual(run.scene_env_words("-"), [])
+        for bad in ("env:=x", "env:1K=x", "env:K"):
+            with self.assertRaises(run.Refuse):
+                run.scene_env_words(bad)
+
     # ---- layering
     def test_shader_cache_words_never_raise(self):
         # the shader cache is an optimisation: an unknown title, a missing list or a broken profile gives a warning or nothing, never an error

@@ -753,7 +753,10 @@ def compose(tid, opts, environ=None, g=None):
         if not eq:
             raise Refuse("%s: ENV word %r is not KEY=VALUE" % (titles_path, w), 2)
         plan.put(k, v, "titles")
-    # 4. scene pad
+    # 4. scene pad, and the scene's env:KEY=VALUE words (a launch that is chosen by the environment, not by the title's arguments:
+    #    e.g. a game intent, NPS5_GAME_INTENT, that starts an activity the way the PS5 home screen does)
+    for k, v in scene_env_words((row or {}).get("args", "-")):
+        plan.put(k, v, "scene")
     pad = (row or {}).get("pad", "-")
     if row and pad not in ("-", ""):
         padv = ("@" + os.path.join(p.dir, pad)) if re.fullmatch(r"[\w./-]+\.vpad", pad) else pad
@@ -816,10 +819,23 @@ def compose(tid, opts, environ=None, g=None):
     plan.warnings += ["app0 source: REFUSED at start: " + w for w in plan.source["problems"]]
     plan.tid, plan.tag, plan.cls, plan.gpu, plan.scene, plan.secs, plan.until = tid, tag, cls, gpu, scene, secs, until
     plan.workdir, plan.run_dir = wd, run_dir
-    plan.args = shlex.split((row or {}).get("args", "") if (row or {}).get("args", "-") != "-" else "")
+    plan.args = [w for w in shlex.split((row or {}).get("args", "") if (row or {}).get("args", "-") != "-" else "") if not w.startswith("env:")]
     plan.sel = select_binary(g, p, titles, arm, opts.get("bin"), opts.get("patch"), environ)
     plan.environ = environ
     return plan
+
+
+def scene_env_words(args):
+    """scenes.tsv args column -> [(KEY, VALUE)] of its `env:KEY=VALUE` words (the other words are the title's arguments)."""
+    out = []
+    for w in shlex.split(args if args and args != "-" else ""):
+        if not w.startswith("env:"):
+            continue
+        k, eq, v = w[4:].partition("=")
+        if not eq or not re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", k):
+            raise Refuse("scenes.tsv: %r is not env:KEY=VALUE" % w, 2)
+        out.append((k, v))
+    return out
 
 
 CACHE_ARM_WARNING = ("WARNING: --arm cache=%s is an EXPLICIT cache dir: nps5 adds NO KYTY_PIPELINE_LIST and NO cache-path words (programs, journal, known, "

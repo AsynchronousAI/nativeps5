@@ -404,6 +404,9 @@ def check_profile(p, schema):
             names.add(name)
             if not re.fullmatch(r"[A-Za-z0-9_]+|[A-Za-z0-9_]+:\*", name): E("scenes.tsv", n, "bad scene name %r" % name)
             tmpl = name.endswith(":*")
+            for w in args.split():
+                if w.startswith("env:") and not re.fullmatch(r"env:[A-Za-z_][A-Za-z0-9_]*=\S*", w):
+                    E("scenes.tsv", n, "bad env word %r (env:KEY=VALUE)" % w)
             if "{name}" in (args + until + pad) and not tmpl: E("scenes.tsv", n, "{name} only allowed in a level:* template row")
             h = _abs_hit([args, pad])
             if h: E("scenes.tsv", n, "absolute or personal path %r" % h)

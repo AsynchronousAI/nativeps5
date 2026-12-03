@@ -12,6 +12,9 @@ run_secs	default=150	max=300
 blank_fail_s	150
 stall_fail_s	180
 cache	kind=kyplst	dir=player	limit_mb=896	app_ver=01.905.000
+# shader_prepare=scene (a player setting, default all): the hub, menus, title and opening always belong to the scene hold (as PPSA21567)
+shader_prepare_always	cpuplaza_*,ps_labo_*,ui_*,title*,pausemenu,timeattack_menu,opening,intro*
+scene_tag_skip	ui_
 
 env	NPS5_GPU=kyty	gpu=kyty	back end selector word
 env	KYTY_EOP_TIMESTAMPS=cbtime	gpu=kyty	record-time clocks instead of the preset counter-heap timestamps (refused by the env_forbidden row below)
@@ -59,4 +62,7 @@ env	ASTROHYBRID_CACHE_TITLE_ID=PPSA01325	gpu=kyty	cache id: without it Kyty igno
 env	NPS5_WINDOW_TITLE_NAME=AstrosPlayroom	-	window title label
 env	KYTY_PIPELINE_CACHE_SAVE_INTERVAL_S=20	gpu=kyty	pipeline cache saves
 env	KYTY_METALFX_MAX_IN_W=4096	gpu=kyty	largest scene width MetalFX scales (render_scale mfx1440: 2560; the MetalFX options set KYTY_METALFX=spatial and KYTY_METALFX_PASS=67008a703cf06422:input, the final colour pass)
+env	NPS5_KYTY_TRACE=0	gpu=kyty	as PPSA21567: no trace
+env	NPS5_KYTY_STATS=10	gpu=kyty	as PPSA21567: stats line every 10 s
+env	KYTY_FLIGHTREC_ALLTHREADS=1	gpu=kyty	as PPSA21567: flight-recorder dumps (only when KYTY_FLIGHTREC is on) backtrace every thread
 env_forbidden	KYTY_EOP_TIMESTAMPS=gpu	Metal counter heaps kernel-panicked the Mac

@@ -398,7 +398,8 @@ class AstroProfileTests(unittest.TestCase):
 
 
 class PlayroomListTests(unittest.TestCase):
-    """playroom (2026-12-03): PPSA01325 ships the upstream KytyPS5 list (Jetsku 1dcc839f, 732 pipelines) as a kyplst cache.
+    """playroom (2026-12-03): PPSA01325 ships a kyplst cache: the upstream KytyPS5 list (Jetsku 1dcc839f, 732 pipelines) + the harvested
+    play sessions (prlvl: 1012 pipelines).
     The row is in that profile only; the list's .verified record must name these exact bytes and the profile's version."""
     D = os.path.join(game.REPO, "games", "PPSA01325")
 

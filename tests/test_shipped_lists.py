@@ -20,6 +20,11 @@ KNOWN_DIRTY = set()                  # v1.4.7: SAROS ships the repaired union li
 # deliberate act: update this sha only together with a SAROS prepare + run.
 SAROS_V145_SHA256 = "99132a84c213879424a43e625fc4ed051238c3dd1894aa8db973e377172c6b46"
 
+# PPSA01325 pin (prlvl 2026-12-03): the upstream KytyPS5 list (732 pipelines) + the USER's laptop play sessions (journals + program
+# cache) + the box 3 sessions = 370 shaders, 425 permutations, 1012 pipelines; proved with verify --programs, prepared and run from the
+# USER's save on the laptop (hub: 2 KosmicKrisp pipelines live). Update only together with a PPSA01325 prepare + run.
+PLAYROOM_SHA256 = "a76d6491b1986a888fdd07ea0888f97bd6c24523457121db6abe5add734dc383"
+
 HAVE_ZSTD = True
 try:
     K._unzstd(K._zstd(b"probe" * 10))
@@ -45,6 +50,11 @@ class Shipped(unittest.TestCase):
         import hashlib
         with open(os.path.join(ROOT, "games", "PPSA07631", "pipelines.kyplst"), "rb") as f:
             self.assertEqual(hashlib.sha256(f.read()).hexdigest(), SAROS_V145_SHA256)
+
+    def test_playroom_list_is_the_harvested_union(self):
+        import hashlib
+        with open(os.path.join(ROOT, "games", "PPSA01325", "pipelines.kyplst"), "rb") as f:
+            self.assertEqual(hashlib.sha256(f.read()).hexdigest(), PLAYROOM_SHA256)
 
     def test_repaired_lists_keep_their_proved_counts(self):
         for path in sorted(glob.glob(os.path.join(ROOT, "games", "*", "pipelines.kyplst"))):
