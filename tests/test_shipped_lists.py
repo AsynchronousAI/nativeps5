@@ -13,11 +13,12 @@ ROOT = os.path.join(HERE, "..")
 sys.path.insert(0, os.path.join(ROOT, "scripts", "nps5lib"))
 import kyplst as K  # noqa: E402
 
-KNOWN_DIRTY = {"PPSA07631"}          # v1.4.6 ships SAROS's v1.4.5 list; the repair waits for one SAROS prepare + run (v1.4.7 backlog)
+KNOWN_DIRTY = set()                  # v1.4.7: SAROS ships the repaired union list (prepare + run on box 3, 2026-12-03)
 
-# v1.4.6 pin: SAROS's shipped list is byte-for-byte the v1.4.5 one (it could not be re-gated: no SAROS game data). Changing it is a
+# SAROS pin: v1.4.7 ships the union of the v1.4.5 list and a USER playtest's journals + program cache (1988 shaders, 2245 permutations,
+# 468 pipelines; compute padding repaired), proved with verify --programs and prepared + run on box 3 (2026-12-03). Changing it is a
 # deliberate act: update this sha only together with a SAROS prepare + run.
-SAROS_V145_SHA256 = "0520afbf2337bcb2ce3a4e26fa5cab9d11a9d325b37ba6bc8b0dace1308e7369"
+SAROS_V145_SHA256 = "99132a84c213879424a43e625fc4ed051238c3dd1894aa8db973e377172c6b46"
 
 HAVE_ZSTD = True
 try:

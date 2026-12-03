@@ -617,6 +617,13 @@ class VerifyScript(unittest.TestCase):
         v = [l for l in open(self.log).read().splitlines() if l.startswith("verify")][0]
         self.assertIn("--game %s" % self.game, v); self.assertIn("--shaders %s --shaders %s" % (j1, j2), v)
 
+    def test_a_program_cache_is_passed_as_programs(self):
+        # a list exported with --programs holds sources no journal recorded: the program cache is known code for the proof too
+        j, pb = os.path.join(self.tmp, "a.shaders.journal"), os.path.join(self.tmp, "PPSA00009.programs.bin")
+        self.assertEqual(self.run_v(self.lst, self.game, j, pb)[0], 0)
+        v = [l for l in open(self.log).read().splitlines() if l.startswith("verify")][0]
+        self.assertIn("--shaders %s --programs %s" % (j, pb), v); self.assertNotIn("--shaders %s" % pb, v)
+
     def test_found_code_exits_1_and_writes_no_record(self):
         rc, out = self.run_v(self.lst, self.game, env=dict(STUB_FAIL_VERIFY="1"))
         self.assertEqual(rc, 1); self.assertIn("FAILED", out); self.assertFalse(os.path.exists(self.lst + ".verified"))

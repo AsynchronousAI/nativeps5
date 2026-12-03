@@ -318,7 +318,7 @@ class SarosMemoryBundleTests(unittest.TestCase):
             self.assertEqual(d.get(k), v, k)
         # MIP_SKIP is inert without the resident trim: they ship as a pair
         self.assertEqual(d["KYTY_TEXTURE_RESIDENT_TRIM"], "1")
-        self.assertEqual(d["NPS5_SELF_MEM_LIMIT_MB"], "17408")   # the guard is not raised
+        self.assertEqual(d["NPS5_SELF_MEM_LIMIT_MB"], "18432")   # USER-raised 12-03 (SAROS only); never above that by an agent
 
     def test_alias_trim_and_unsafe_memtrim_off(self):
         d = self.compose("kyty")

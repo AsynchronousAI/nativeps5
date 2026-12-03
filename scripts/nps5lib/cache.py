@@ -6,7 +6,7 @@
   nps5 cache share   <id> [--from DIR ...] [--pr]                      SHARE YOUR LIST: your journals -> games/<id>/contrib/<date>-<hash>.kyplst
                                                                       (keys only, verified); prints how many pipelines are new and how to send it
   nps5 cache merge   <id> --contrib FILE... [--write]                  MAINTAINER: fold verified contributions into the shipped list
-  nps5 cache verify-list <id> [--list FILE] [--shaders JOURNAL ...]   no game code in the list; writes <list>.verified
+  nps5 cache verify-list <id> [--list FILE] [--shaders JOURNAL|PROGRAMS.BIN ...]   no game code in the list; writes <list>.verified
   nps5 cache prepare <id> [--secs N] [--single-pass] [--no-warm] [--dry-run]
                                                                       USERS RUN THIS ONCE: fresh cache + fresh Metal cache id, builds
                                                                       every listed pipeline in a start that exits before the game runs;
