@@ -273,6 +273,50 @@ class CustomShaders(unittest.TestCase):
                     G.read_custom(p)
 
 
+class EmittedFloors(unittest.TestCase):
+    """v1.4.7 (review1203 H4): the 01.019 g16 use floor was 0 / 0 and checked nothing. Floors are emitted from the prepare's matched line and
+    the game runs' override events; --release fails a vacuous use floor."""
+    PREP = prep(extra=GEN + MATCH % (63, 100) + COMPILED % 0)
+
+    def test_emit_from_prepare_and_runs(self):
+        row, errs = G.emit_floor(self.PREP, [game(extra=overrides(19, 57)), game(extra=overrides(19, 53))], "g16@os27", "sky", "ev", "2026-12-03")
+        self.assertEqual(errs, [])
+        f = row.split("\t")
+        self.assertEqual(f[:6] + f[8:], ["g16@os27", "sky", "63", "100", "19", "53", "19", "39"])
+        self.assertIn("EMITTED 2026-12-03", f[7]); self.assertIn("n=2", f[7]); self.assertIn("graphics 53..57", f[6])
+        with tempfile.TemporaryDirectory() as d:                       # the emitted row parses as a baseline and the runs pass it
+            p = os.path.join(d, "x.tsv"); open(p, "w").write(row + "\n")
+            rows = G.read_custom(p)
+            self.assertTrue(G.judge_game(game(extra=overrides(19, 53)), None, rows, "g16@os27", "sky", True)[0])
+            self.assertFalse(G.judge_game(game(extra=overrides(18, 57)), None, rows, "g16@os27", "sky", True)[0])
+
+    def test_emit_refuses_failing_or_empty_inputs(self):
+        live = game(arch="[kk-archive] stats (sigterm): libraries 0 (0 slow, 0 ms), pipelines archive-hit 2 (1 ms) compiled 3 (0 slow, 0 ms), pending 0, x",
+                    extra=overrides(19, 57))
+        for p, gs in ((self.PREP, [live]), (self.PREP, []), (prep(extra=GEN), [game(extra=overrides(1, 1))]), (self.PREP, [game()]),
+                      (prep(shader="Shader precompile: done, 100/100: 90 compiled, 0 reloaded, 9 present, 0 skipped, 1 failed, 3.0 s", extra=MATCH % (1, 1)), [game(extra=overrides(1, 1))])):
+            row, errs = G.emit_floor(p, gs, "g16@os27", "sky", "ev", "d")
+            self.assertIsNone(row); self.assertTrue(errs)
+        self.assertTrue(G.emit_floor(self.PREP, [game(extra=overrides(1, 1))], "g17@os27", "sky", "ev", "d")[1])    # prepare ran on g16
+
+    def test_release_fails_a_vacuous_use_floor(self):
+        zero = dict(ROW, min_compute_used=0, min_gfx_used=0)
+        ok, lines = G.judge_game(game(extra=overrides(19, 57)), None, [zero], "g16@os27", "hoover_beach")
+        self.assertTrue(ok); self.assertIn("checks nothing", "\n".join(lines))
+        self.assertFalse(G.judge_game(game(extra=overrides(19, 57)), None, [zero], "g16@os27", "hoover_beach", True)[0])
+        self.assertTrue(G.judge_game(game(extra=overrides(19, 73)), None, [ROW], "g16@os27", "hoover_beach", True)[0])
+
+    def test_cli_floors(self):
+        with tempfile.TemporaryDirectory() as d:
+            for n, t in (("p", self.PREP), ("g", game(extra=overrides(2, 3)))):
+                os.makedirs(os.path.join(d, n)); open(os.path.join(d, n, "run.out" if n == "g" else "prepare.out"), "w").write(t)
+            with redirect_stdout(io.StringIO()) as o:
+                rc = G.main(["floors", os.path.join(d, "p"), os.path.join(d, "g"), "--title", "X", "--gpu", "g16@os27", "--route", "r", "--evidence", "e"])
+            self.assertEqual(rc, 0); self.assertTrue(o.getvalue().startswith("g16@os27\tr\t63\t100\t2\t3\t"))
+            with redirect_stdout(io.StringIO()):
+                self.assertEqual(G.main(["floors", os.path.join(d, "p"), "--title", "X"]), 2)
+
+
 class RunDirInput(unittest.TestCase):
     def test_run_dir_stands_for_run_out_err_and_prepare_out(self):
         with tempfile.TemporaryDirectory() as d:

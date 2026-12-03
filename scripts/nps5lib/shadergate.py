@@ -2,7 +2,8 @@
 """shadergate: the shader-cache regression gates (v1.4.5, 2026-11-30). Reads Kyty run logs (run.out and run.err together); standard library only.
 
   shadergate.py prepare RUN_LOG... [--title ID] [--allow FILE] [--gpu CLASS] [--route R]   judge a cache PREPARE run
-  shadergate.py game    RUN_LOG... [--title ID] [--allow FILE] [--gpu CLASS] [--route R]   judge the NEXT run of that title (zero live compiles)
+  shadergate.py game    RUN_LOG... [--title ID] [--allow FILE] [--gpu CLASS] [--route R] [--release]   judge the NEXT run of that title (zero live compiles)
+  shadergate.py floors  PREPARE_DIR GAME_DIR... --title ID --gpu CLASS --route R --evidence TEXT   EMIT the custom-shader floor row (v1.4.7)
 (--gpu / --route default to env NPS5_GATE_GPU / NPS5_GATE_ROUTE; the GPU class is also read from the prepare log's "GPU class g16@os27".)
 RUN_LOG may be several files (run.out run.err) or a run dir (its run.out, run.err and prepare.out): they are read in the order given. Exit 0 pass, 1 fail, 2 usage / bad allowlist.
 
@@ -29,6 +30,11 @@ is missing (custom shaders off) or below min_kernels_matched / min_pairs_matched
 use count was measured to vary run to run (g17 Sky Garden graphics 53..57) the use floor is the low end of that band and the distinct floor
 catches a dropped row at any use count. The distinct floor is a count (the floor file holds no keys), so it cannot tell one row from another.
 No baseline row for the title / route / GPU class = a WARN line "no baseline", never a FAIL. The counts are printed on every run.
+EMITTED FLOORS (v1.4.7, review1203 H4): a use floor of 0 compute AND 0 graphics checks nothing (the 01.019 g16 row was so). `floors` prints the row
+from a passing prepare (matched kernels / pairs = the "Metal shaders: N of M listed kernels and P of Q listed pairs match" line the prepare
+emits from the lists) and one or more passing game runs of the route (use floor = the lowest event count, distinct floor = the lowest distinct
+count over the runs), so a floor is regenerated from the pipeline's own numbers, never typed. `game --release` FAILS a vacuous use floor
+(both 0) when the run used any override; without --release it is a WARN.
 A floor lowered because rows were pulled from a list carries "FLOOR FOLLOW <date> (<why>): <old> -> <new> ..." in its reason column; that
 note is printed on every run (floor_notes), so a floor never drops silently."""
 import os, re, sys
@@ -159,9 +165,9 @@ def custom_prepare(text, rows, gpu=None, route=None):
     return info, bad, warn
 
 
-def custom_game(text, rows, gpu=None, route=None):
+def custom_game(text, rows, gpu=None, route=None, release=False):
     """-> (info, bad, warn). Pure. Distinct compute / graphics MSL overrides the run used vs the floor (events counted: a pair used by
-    several pipelines is one override line each, identical across the v1.4.5 ASTRO runs)."""
+    several pipelines is one override line each, identical across the v1.4.5 ASTRO runs). release: a vacuous use floor (0 and 0) FAILS."""
     info, bad, warn = [], [], []
     comp, gfx = MSL_COMPUTE.findall(text), MSL_GFX.findall(text)
     info.append("custom shader overrides used: compute %d (%d distinct), graphics %d (%d distinct)" % (len(comp), len(set(comp)), len(gfx), len(set(gfx))))
@@ -185,6 +191,10 @@ def custom_game(text, rows, gpu=None, route=None):
         bad.append("custom shaders: %d distinct compute overrides, baseline %d (route %s, GPU class %s)" % (len(set(comp)), mincd, sel[0]["route"], gpu))
     if mingd is not None and len(set(gfx)) < mingd:
         bad.append("custom shaders: %d distinct graphics overrides, baseline %d (route %s, GPU class %s)" % (len(set(gfx)), mingd, sel[0]["route"], gpu))
+    if minc == 0 and ming == 0 and (comp or gfx):
+        msg = ("custom shaders: the use floor of route %s on GPU class %s is 0 compute and 0 graphics (checks nothing) while this run used %d + %d"
+               " overrides: emit it with `shadergate.py floors`" % (sel[0]["route"], gpu, len(comp), len(gfx)))
+        (bad if release else warn).append(msg)
     dtxt = lambda d: "" if d is None else " (%d distinct)" % d
     info.append("custom shaders baseline (route %s, GPU class %s): >= %d compute%s, >= %d graphics%s" % (sel[0]["route"], gpu, minc, dtxt(mincd), ming, dtxt(mingd)))
     info.extend(floor_notes(sel))
@@ -272,7 +282,7 @@ def judge_prepare(text, allow=None, custom=None, gpu=None, route=None):
     return not bad, ["PASS" if not bad else "FAIL"] + ["  " + i for i in info] + ["  WARN: " + w for w in cw] + ["  FAIL: " + b for b in bad]
 
 
-def judge_game(text, allow=None, custom=None, gpu=None, route=None):
+def judge_game(text, allow=None, custom=None, gpu=None, route=None, release=False):
     """-> (ok, lines). Pure. Any compile before the launch line or during the run fails unless the allowlist covers it."""
     allow = allow or {}
     bad, info = [], []
@@ -309,9 +319,46 @@ def judge_game(text, allow=None, custom=None, gpu=None, route=None):
     info.append("live compiles: shaders %d, libraries %d, pipelines %d (compute included), metallib misses %d; compute prewarm requests %d (archive loads, not compiles)" % (sh, libs, comp, miss, live_c))
     total = sum(v[0] for v in allow.values())
     info.append("ALLOWLIST: %d entries, %d allowed compiles in total%s" % (len(allow), total, "".join("\n    %s max %d: %s" % (k, v[0], v[1]) for k, v in sorted(allow.items()))))
-    ci, cb, cw = custom_game(text, custom or [], gpu, route)
+    ci, cb, cw = custom_game(text, custom or [], gpu, route, release)
     info += ci; bad += cb
     return not bad, ["PASS" if not bad else "FAIL"] + ["  " + i for i in info] + ["  WARN: " + w for w in cw] + ["  FAIL: " + b for b in bad]
+
+
+def emit_floor(prep_text, game_texts, gpu, route, evidence, date):
+    """-> (row line or None, [errors]). Pure. The custom-shader floor row from a prepare log and >= 1 game logs of one route, all of which
+    must pass their gate's compile checks (no baseline needed). Counts only, never keys: matched kernels / pairs from the prepare's emitted
+    line, use = lowest event count, distinct = lowest distinct count over the runs."""
+    errs = []
+    ok, lines = judge_prepare(prep_text)
+    if not ok:
+        errs.append("prepare gate does not pass: " + "; ".join(l.strip() for l in lines if "FAIL" in l))
+    m = last(MATCHED, prep_text)
+    g = last(GPU_CLASS, prep_text)
+    if not m:
+        errs.append("prepare log has no 'Metal shaders: N of M listed kernels and P of Q listed pairs match' line")
+    if g and gpu and g.group(1) != gpu:
+        errs.append("prepare ran on GPU class %s, not %s" % (g.group(1), gpu))
+    if not game_texts:
+        errs.append("no game run given")
+    uses = []
+    for n, t in enumerate(game_texts, 1):
+        gok, glines = judge_game(t)
+        if not gok:
+            errs.append("game run %d does not pass: %s" % (n, "; ".join(l.strip() for l in glines if "FAIL" in l)))
+        comp, gfx = MSL_COMPUTE.findall(t), MSL_GFX.findall(t)
+        uses.append((len(comp), len(gfx), len(set(comp)), len(set(gfx))))
+    if errs:
+        return None, errs
+    k, p = int(m.group(1)), int(m.group(3))
+    lo = [min(u[i] for u in uses) for i in range(4)]
+    if lo[0] == 0 and lo[1] == 0:
+        return None, ["the runs used no custom shader on route %s: a 0 floor checks nothing (another route?)" % route]
+    span = "" if len(uses) == 1 else "; over %d runs compute %d..%d (%d..%d distinct), graphics %d..%d (%d..%d distinct)" % (
+        len(uses), lo[0], max(u[0] for u in uses), lo[2], max(u[2] for u in uses), lo[1], max(u[1] for u in uses), lo[3], max(u[3] for u in uses))
+    ev = "%s: prepare matched %d of %s kernels / %d of %s pairs; run %d compute (%d distinct) + %d gfx (%d distinct) override events, 0 live compiles%s" % (
+        evidence, k, m.group(2), p, m.group(4), lo[0], lo[2], lo[1], lo[3], span)
+    why = "EMITTED %s by shadergate.py floors (n=%d run%s): fewer means the custom Metal shaders were silently dropped" % (date, len(uses), "s" if len(uses) > 1 else "")
+    return "\t".join([gpu, route, str(k), str(p), str(lo[0]), str(lo[1]), ev, why, str(lo[2]), str(lo[3])]), []
 
 
 RUN_DIR_LOGS = ("run.out", "run.err", "prepare.out")    # prepare.out: `nps5 cache prepare`'s console text (the Metal shader counts)
@@ -329,11 +376,16 @@ def expand_run_dirs(paths):
 
 
 def main(argv):
-    if len(argv) < 2 or argv[0] not in ("prepare", "game"):
+    if len(argv) < 2 or argv[0] not in ("prepare", "game", "floors"):
         print(__doc__); return 2
     mode, files, title, allow_path, i = argv[0], [], None, None, 1
     gpu, route = os.environ.get("NPS5_GATE_GPU") or None, os.environ.get("NPS5_GATE_ROUTE") or None
+    release, evidence = False, None
     while i < len(argv):
+        if argv[i] == "--release":
+            release = True; i += 1; continue
+        if argv[i] == "--evidence" and i + 1 < len(argv):
+            evidence = argv[i + 1]; i += 2; continue
         if argv[i] == "--title" and i + 1 < len(argv):
             title = argv[i + 1]; i += 2
         elif argv[i] == "--gpu" and i + 1 < len(argv):
@@ -348,6 +400,18 @@ def main(argv):
         print("usage: shadergate.py prepare|game RUN_LOG... [--title ID] [--allow FILE]"); return 2
     if allow_path is None and title:
         allow_path = os.path.join(ALLOW_DIR, title + ".tsv")
+    if mode == "floors":
+        if not (title and gpu and route and evidence) or len(files) < 2:
+            print("usage: shadergate.py floors PREPARE_DIR GAME_DIR... --title ID --gpu CLASS --route R --evidence TEXT"); return 2
+        try:
+            texts = ["".join(open(f, errors="replace").read() + "\n" for f in expand_run_dirs([d])) for d in files]
+        except OSError as e:
+            print("shadergate: %s" % e); return 2
+        import datetime
+        row, errs = emit_floor(texts[0], texts[1:], gpu, route, evidence, datetime.date.today().isoformat())
+        if errs:
+            print("shadergate floors: FAIL\n" + "\n".join("  " + e for e in errs)); return 1
+        print(row); return 0
     files = expand_run_dirs(files)
     try:
         allow = read_allow(allow_path)
@@ -355,7 +419,7 @@ def main(argv):
         text = "".join(open(f, errors="replace").read() + "\n" for f in files)
     except (OSError, ValueError) as e:
         print("shadergate: %s" % e); return 2
-    ok, lines = (judge_prepare if mode == "prepare" else judge_game)(text, allow, custom, gpu, route)
+    ok, lines = judge_prepare(text, allow, custom, gpu, route) if mode == "prepare" else judge_game(text, allow, custom, gpu, route, release)
     print("shadergate %s: " % mode + "\n".join(lines))
     return 0 if ok else 1
 
