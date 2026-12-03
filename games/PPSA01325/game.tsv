@@ -58,7 +58,5 @@ env	NPS5_QOS_GPU=rt	gpu=kyty	as PPSA21564: the GPU-feeding threads run at real-t
 env	ASTROHYBRID_CACHE_TITLE_ID=PPSA01325	gpu=kyty	cache id: without it Kyty ignores the pipeline list ("no title id")
 env	NPS5_WINDOW_TITLE_NAME=AstrosPlayroom	-	window title label
 env	KYTY_PIPELINE_CACHE_SAVE_INTERVAL_S=20	gpu=kyty	pipeline cache saves
-env	KYTY_METALFX_PASS=eb87b8b7c526169d:playroom	gpu=kyty	MetalFX temporal on Playroom's TaaLite resolve (pixel shader eb87b8b7c526169d, layout playroom; the game renders at the output size)
-env	KYTY_METALFX_AA=1	gpu=kyty	the temporal resolve at its own size (anti-aliasing, no scaling): Playroom renders at the output size, so there is nothing to upscale
-env	KYTY_METALFX_MAX_IN_W=4096	gpu=kyty	largest input width the temporal scaler takes (Playroom: 3840 at 4K output)
+env	KYTY_METALFX_MAX_IN_W=4096	gpu=kyty	largest scene width MetalFX scales (render_scale mfx1440: 2560; the MetalFX options set KYTY_METALFX=spatial and KYTY_METALFX_PASS=67008a703cf06422:input, the final colour pass)
 env_forbidden	KYTY_EOP_TIMESTAMPS=gpu	Metal counter heaps kernel-panicked the Mac
