@@ -1,0 +1,6 @@
+# live-compile allowlist for the zero-live-compile release gate (scripts/nps5lib/shadergate.py game). kind<TAB>max<TAB>reason; every row needs a reason.
+# The gate prints this list and the total on every run. Remove a row when its cause is fixed; never raise a number without the USER.
+# v1.4.7 (USER decision 2026-12-03): SAROS ships with these two rows; the Kyty fix is planned for v1.4.8. With KYTY_PIPELINE_LIST_TWINS=1 a fresh prepare
+# leaves 2 pipelines and 3 Metal libraries live in a 150 s run (was 123 / 116 without the word).
+game_pipelines_compiled	2	14 list records of 3 plain vertex shaders are not published: the list loader derives each source's static key again from the stored input info (NormalizeListSource) and gets another permutation identity than the game has for the same module, so the replay cannot build them (1 costs a driver compile); plus 1 small Kyty utility pipeline (vertex + fragment with a depth output) that is in no list because its path does not journal it. Fix in Kyty v1.4.8, then remove this row
+game_libraries_compiled	3	the Metal libraries of the same 2 pipelines (the vertex text of the not-published records and the utility pipeline's vertex + fragment texts). Remove with the row above

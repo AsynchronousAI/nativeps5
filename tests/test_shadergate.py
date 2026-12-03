@@ -349,6 +349,19 @@ class Allowlists(unittest.TestCase):
             self.assertIsInstance(G.read_allow(f), dict, f)
         self.assertEqual(G.read_allow(os.path.join(G.ALLOW_DIR, "PPSA21564.tsv")), {})   # 2026-11-30: ASTRO needs no exception
 
+    def test_saros_allowlist_is_exactly_the_v147_residue(self):
+        # USER 2026-12-03: SAROS ships in v1.4.7 with 2 live pipelines / 3 libraries (14 not-published vertex list records + 1
+        # utility pipeline in no list); the Kyty fix is v1.4.8. No other kind, no larger number.
+        a = G.read_allow(os.path.join(G.ALLOW_DIR, "PPSA07631.tsv"))
+        self.assertEqual({k: v[0] for k, v in a.items()}, {"game_pipelines_compiled": 2, "game_libraries_compiled": 3})
+        self.assertIn("v1.4.8", a["game_pipelines_compiled"][1])
+        arch = game().split("\n")[2]
+        sv = arch.replace("compiled 0", "compiled 2").replace("libraries 0", "libraries 3")   # the sv_t1 numbers
+        self.assertTrue(G.judge_game(game(arch=sv), a)[0])
+        self.assertFalse(G.judge_game(game(arch=sv), {})[0])
+        self.assertFalse(G.judge_game(game(arch=sv.replace("compiled 2", "compiled 3")), a)[0])
+        self.assertFalse(G.judge_game(game(arch=sv.replace("libraries 3", "libraries 4")), a)[0])
+
     def test_row_without_reason_or_unknown_kind_is_refused(self):
         with tempfile.TemporaryDirectory() as d:
             for row in ("game_pipelines_compiled\t3\t\n", "game_pipelines_compiled\t3\n", "bogus\t1\twhy\n", "game_pipelines_compiled\tx\twhy\n"):
