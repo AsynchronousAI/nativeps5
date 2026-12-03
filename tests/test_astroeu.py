@@ -8,6 +8,27 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 spec = importlib.util.spec_from_file_location("game", os.path.join(HERE, "..", "games", "game.py"))
 game = importlib.util.module_from_spec(spec); spec.loader.exec_module(game)
 EU, JP = "PPSA21567", "PPSA21564"
+
+
+def ctlvs_apply(lines):
+    """grass019 (v1.4.7): the 01.007 pair rows as the 01.019 list carries them: rows of a dropped pair out, every recorded row with its
+    regenerated vertex text (mode + vsmodes, new sha256_vs, same sha256_fs). Record: tests/data/ctlvs019.tsv (hashes only)."""
+    rec = [l.split("\t") for l in open(os.path.join(HERE, "data", "ctlvs019.tsv")).read().splitlines() if l and not l.startswith("#")]
+    drop = {(c[1], c[2]) for c in rec if c[0] == "pair" and c[3] == "drop"}
+    regen = {(c[1], c[2], c[3], c[4], c[6]): (c[5], c[7], c[8]) for c in rec if c[0] == "row"}
+    out = []
+    for l in lines:
+        f = l.split("\t")
+        if f[0] != "gfx" or len(f) != 20:
+            out.append(l); continue
+        if (f[5], f[6]) in drop:
+            continue
+        n = regen.get((f[5], f[6], f[16], f[15], f[7]))
+        if n:
+            assert n[2] == f[8], (f[5], f[6], f[16])          # the fragment text never changes
+            f[15], f[7] = n[0], n[1]
+        out.append("\t".join(f))
+    return out
 # level-file sha256 prefixes of 01.019 (box 3, hashes only): two Sky Garden files unchanged since 01.007, and the two files that
 # changed (the Apes level, the third Sky Garden file) whose rows were re-derived on 01.019
 EU_SRC_OK = ("3819560bb4b3b6a5", "b2d5f51399aa8c0c", "b9e4fc7ba22ff4de", "f844e2822fb48760")
@@ -135,6 +156,8 @@ class AstroEUProfile(unittest.TestCase):
         data = lambda l: l and not l.startswith(("#", "format\t", "title\t", "emitter\t"))
         for f in ("metal-gfx-pairs.tsv", "metal-shaders.tsv"):
             jp, eu = lines(JP, f, data), lines(EU, f, data)
+            if f == "metal-gfx-pairs.tsv":   # v1.4.7 grass019 (USER 2026-12-03): the 01.019 list = the 01.007 rows with the recorded VS regeneration
+                jp = ctlvs_apply(jp)
             self.assertLessEqual(set(jp), set(eu), f)
             for l in sorted(set(eu) - set(jp)):
                 c = l.split("\t")

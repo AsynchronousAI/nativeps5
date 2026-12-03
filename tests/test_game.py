@@ -739,6 +739,123 @@ class RuleRegistryTests(unittest.TestCase):
             self.assertIn("fs\tc9d177f337fe0935\t0f2fb49469523911", guests)
 
 
+LAPTOP = ("g16", "*")      # the classes the laptop GPU (M4 family) reads: its own class row first, else the every-Mac row
+VS_OK = ("VERIFIED", "VERIFIED_ULP4")
+
+
+def ctlvs_record():
+    """tests/data/ctlvs019.tsv (grass019, v1.4.7): pair lines {(kk_vs, kk_fs): (state, sha256_vs, verdict, position words)}, row lines."""
+    rec = [l.split("\t") for l in open(os.path.join(HERE, "data", "ctlvs019.tsv")).read().splitlines() if l and not l.startswith("#")]
+    pairs = {(c[1], c[2]): (c[3], c[4], c[5], c[6]) for c in rec if c[0] == "pair"}
+    return pairs, [c[1:] for c in rec if c[0] == "row"]
+
+
+def laptop_rows(rows, kv, kf):
+    """the rows of pair kv/kf the laptop class reads: its g16 rows, else its every-Mac rows"""
+    own = [r for r in rows if (r[5], r[6]) == (kv, kf) and r[16] == "g16"]
+    return own or [r for r in rows if (r[5], r[6]) == (kv, kf) and r[16] == "*"]
+
+
+def vs_exact_problems(rows, pairs):
+    """grass019 list gate (VS exact): a KEPT pair needs a passing vertex check (verdict VERIFIED / VERIFIED_ULP4, 0 position words) of
+    exactly the vertex text the laptop reads (sha256_vs), with the vsmodes float model in every row of the pair. A DROPPED pair has no row."""
+    out = []
+    for (kv, kf), (state, vs, verdict, pos) in sorted(pairs.items()):
+        allr = [r for r in rows if (r[5], r[6]) == (kv, kf)]
+        if state == "drop":
+            if allr:
+                out.append("%s_%s: dropped pair still has %d row(s)" % (kv, kf, len(allr)))
+            continue
+        if verdict not in VS_OK or pos != "0":
+            out.append("%s_%s: kept without a passing vertex check (%s, %s position words)" % (kv, kf, verdict, pos))
+        lr = laptop_rows(rows, kv, kf)
+        if not lr:
+            out.append("%s_%s: kept pair has no laptop row" % (kv, kf))
+        for r in lr:
+            if r[7] != vs:
+                out.append("%s_%s %s: vertex text %s is not the checked one" % (kv, kf, r[16], r[7][:8]))
+        for r in allr:
+            if "vsmodes" not in r[15].split("+"):
+                out.append("%s_%s %s: mode %s lacks vsmodes" % (kv, kf, r[16], r[15]))
+    return out
+
+
+def twin_open(rows, pairs):
+    """grass019 list gate (twin closure): an LOD-stats group (same vertex + pixel program and specialization) that holds a kept pair keeps
+    both its instrumented (mipstats) and plain (twin) rows on the laptop class, else the driver and our text alternate on that cadence.
+    Vertex-only (depth) rows have no twin. Returns the open groups."""
+    kept = {k for k, v in pairs.items() if v[0] == "keep"}
+    g = {}
+    for r in rows:
+        if r[16] in LAPTOP and r[3] != "-":
+            e = g.setdefault((r[1], r[2], r[3], r[4]), [set(), set()])
+            e[0].add(r[9].replace("mesh-", "")); e[1].add((r[5], r[6]))
+    return sorted(k for k, (var, ps) in g.items() if ps & kept and var != {"mipstats", "twin"})
+
+
+class AstroVsExactGateTests(unittest.TestCase):
+    """grass019 (v1.4.7, USER 2026-12-03 "black flicker is gone"): the 01.019 pair rows with vertex texts regenerated as <mode>+vsmodes
+    (exact positions against KosmicKrisp's own vertex text) and the pairs left to KosmicKrisp (tests/data/ctlvs019.tsv)."""
+    V, F = "1" * 32, "2" * 32
+
+    def row(self, kv, kf, variant="twin", vs="a" * 64, mode="fix6+vsmodes", cls="g16", ps=None):
+        return ["gfx", self.V, "3" * 16 + ":0", ps or self.F, "4" * 16 + ":0", kv, kf, vs, "b" * 64, variant, "0:0", "0:0:92", "1",
+                "0:0:0:0:0:0:0:15:f:4", "autoval", mode, cls, "exact", "faster", "0.9"]
+
+    def test_vs_exact_on_synthetic_rows(self):
+        a, b, d = ("a1" * 8, "b1" * 8), ("a2" * 8, "b2" * 8), ("a3" * 8, "b3" * 8)
+        pairs = {a: ("keep", "a" * 64, "VERIFIED", "0"), b: ("keep", "c" * 64, "VERIFIED_ULP4", "0"), d: ("drop", "-", "FAIL", "0")}
+        good = [self.row(*a, variant="mipstats"), self.row(*b, vs="c" * 64), self.row(*b, vs="e" * 64, cls="g18", mode="fix6+xf=7+vsmodes")]
+        self.assertEqual(vs_exact_problems(good, pairs), [])
+        self.assertIn("dropped pair", vs_exact_problems(good + [self.row(*d, cls="g17")], pairs)[0])          # a drop leaves every class
+        self.assertIn("not the checked one", vs_exact_problems([self.row(*a, vs="f" * 64), good[1]], pairs)[0])
+        self.assertIn("lacks vsmodes", vs_exact_problems([self.row(*a, mode="fix6"), good[1]], pairs)[0])
+        self.assertIn("lacks vsmodes", vs_exact_problems(good + [self.row(*a, cls="g17", mode="fix6+vsperf")], pairs)[0])
+        self.assertIn("no laptop row", vs_exact_problems([self.row(*a, cls="g18"), good[1]], pairs)[0])
+        # the laptop reads its own class row before the every-Mac row: an unchecked * text beside a checked g16 row is not what it draws
+        self.assertEqual(vs_exact_problems([self.row(*a), self.row(*a, cls="*", vs="9" * 64), good[1]], pairs), [])
+        self.assertIn("not the checked one", vs_exact_problems([self.row(*a, cls="*", vs="9" * 64), good[1]], pairs)[0])
+        for bad in (("keep", "a" * 64, "VERIFIED", "3"), ("keep", "a" * 64, "SKIP", "-"), ("keep", "a" * 64, "FAIL", "0")):
+            self.assertIn("passing vertex check", vs_exact_problems(good, {**pairs, a: bad})[0])
+
+    def test_twin_closure_on_synthetic_rows(self):
+        a, b = ("a1" * 8, "b1" * 8), ("a2" * 8, "b2" * 8)
+        pairs = {a: ("keep", "a" * 64, "VERIFIED", "0"), b: ("keep", "a" * 64, "VERIFIED", "0")}
+        both = [self.row(*a, variant="mipstats"), self.row(*b, variant="twin")]
+        self.assertEqual(twin_open(both, pairs), [])
+        self.assertEqual(len(twin_open(both[:1], pairs)), 1)                                     # instrumented row alone: open
+        self.assertEqual(len(twin_open(both[1:], pairs)), 1)                                     # plain row alone: open
+        self.assertEqual(twin_open([self.row(*a, variant="mesh-twin"), self.row(*b, variant="mipstats")], pairs), [])
+        self.assertEqual(twin_open([self.row(*a, variant="mipstats", cls="g18")], pairs), [])    # other GPU classes: not the laptop
+        self.assertEqual(twin_open([self.row(*a, variant="mipstats", ps="-")], pairs), [])       # vertex-only (depth) row: no twin
+        self.assertEqual(twin_open(both[:1], {b: pairs[b]}), [])                                 # a group without a kept pair is not gated
+        self.assertEqual(len(twin_open([self.row(*a, variant="mipstats"), self.row(*b, variant="twin", ps="5" * 32)], pairs)), 2)
+
+    def test_eu_list_passes_the_gate(self):
+        pairs, regen = ctlvs_record()
+        self.assertEqual(len(pairs), 88)
+        self.assertEqual(sum(1 for v in pairs.values() if v[0] == "keep"), 43)
+        self.assertEqual(sum(1 for v in pairs.values() if v[0] == "drop"), 45)
+        rows = [l.split("\t") for l in open(os.path.join(game.REPO, "games", "PPSA21567", "metal-gfx-pairs.tsv")).read().splitlines()
+                if l.startswith("gfx\t")]
+        self.assertEqual(len(rows), 465)
+        self.assertEqual(vs_exact_problems(rows, pairs), [])
+        self.assertEqual(twin_open(rows, pairs), [])
+        have = {(r[5], r[6], r[16], r[15], r[7], r[8]) for r in rows}
+        for c in regen:              # every regenerated row ships with its new vertex text and its unchanged fragment text
+            self.assertEqual(c[4], "+".join([t for t in c[3].split("+") if t != "base"] + ["vsmodes"]), c[:3])
+            self.assertIn((c[0], c[1], c[2], c[4], c[6], c[7]), have, c[:3])
+            self.assertNotEqual(c[5], c[6], c[:3])
+
+    def test_jp_list_unchanged(self):
+        # the 01.007 list is not part of this change (no 01.007 input to re-check it): none of its rows carries a grass019 text
+        pairs, regen = ctlvs_record()
+        new = {c[6] for c in regen}
+        rows = [l.split("\t") for l in open(os.path.join(game.REPO, "games", "PPSA21564", "metal-gfx-pairs.tsv")).read().splitlines()
+                if l.startswith("gfx\t")]
+        self.assertFalse([r for r in rows if r[7] in new])
+
+
 def denyfail_rows():
     """tests/data/valfix_dropped.tsv rows of tier DENYFAIL (2026-12-02): kk_vs kk_fs sha256_vs sha256_fs mode class tier reason"""
     p = os.path.join(HERE, "data", "valfix_dropped.tsv")
