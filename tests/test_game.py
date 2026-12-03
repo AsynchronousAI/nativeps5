@@ -466,10 +466,11 @@ class GuardRowSmallMacTests(unittest.TestCase):
 
 
 class AstroListTwinsTests(unittest.TestCase):
-    """lcdiag (2026-11-30): KYTY_PIPELINE_LIST_TWINS=1 is an ASTRO BOT kyty profile word (the list replay also builds each list
-    pipeline's other mip-statistics form, so it does not compile in play). Game-specific until validated on another title:
-    no other profile carries it."""
+    """lcdiag (2026-11-30): KYTY_PIPELINE_LIST_TWINS=1 is a kyty profile word (the list replay also builds each list pipeline's other
+    mip-statistics form, so it does not compile in play). A title carries it only once a fresh prepare + play run proved it there:
+    ASTRO BOT (lcdiag) and SAROS (sarosvar 2026-12-03, its list holds one form per pipeline too). No other profile carries it."""
     WORD = "KYTY_PIPELINE_LIST_TWINS"
+    VALIDATED = ASTRO_IDS + ("PPSA07631",)
 
     def compose(self, tid, **kw):
         p = game.Profile(os.path.join(game.REPO, "games", tid))
@@ -481,9 +482,21 @@ class AstroListTwinsTests(unittest.TestCase):
     def test_astro_anyps5_does_not(self):
         self.assertNotIn(self.WORD, self.compose("PPSA21564", gpu="anyps5"))
 
+    def test_saros_kyty_env_carries_the_word_once(self):
+        self.assertEqual(self.compose("PPSA07631", gpu="kyty")[self.WORD], "1")
+        p = game.Profile(os.path.join(game.REPO, "games", "PPSA07631"))
+        rows = [r for r in p.get("env") if r and r[0].startswith(self.WORD + "=")]
+        self.assertEqual(len(rows), 1); self.assertIn("gpu=kyty", rows[0][1])
+
+    def test_validated_titles_have_a_register_row(self):
+        for tid in self.VALIDATED:
+            f = os.path.join(game.REPO, "games", tid, "promotions.tsv")
+            rows = [l.split("\t") for l in open(f) if l.startswith(tid + "\t" + self.WORD + "=1\t")]
+            self.assertEqual(len(rows), 1, tid); self.assertEqual(rows[0][2], "KEEP", tid)
+
     def test_other_titles_do_not(self):
         for tid in sorted(os.listdir(os.path.join(game.REPO, "games"))):
-            if tid in ASTRO_IDS or not os.path.isfile(os.path.join(game.REPO, "games", tid, "game.tsv")):
+            if tid in self.VALIDATED or not os.path.isfile(os.path.join(game.REPO, "games", tid, "game.tsv")):
                 continue
             for gpu in ("kyty", "anyps5"):
                 try:
@@ -491,6 +504,10 @@ class AstroListTwinsTests(unittest.TestCase):
                 except Exception:   # a title whose profile does not compose for that back end carries nothing either
                     continue
                 self.assertNotIn(self.WORD, env, "%s %s" % (tid, gpu))
+        for tid in sorted(os.listdir(os.path.join(game.REPO, "games"))):
+            f = os.path.join(game.REPO, "games", tid, "game.tsv")
+            if tid not in ASTRO_IDS and os.path.isfile(f):
+                self.assertNotIn("KYTY_PIPELINE_FAST_FIRST=1", open(f).read(), tid)
 
 
 class AstroIndirectMeshTests(unittest.TestCase):

@@ -77,6 +77,7 @@ env	KYTY_PIPELINE_CACHE_SAVE_QUIET_S=5	gpu=kyty	a save waits for 5 s without new
 env	KYTY_PIPELINE_CACHE_SAVE_MIN_NEW=64	gpu=kyty	a periodic save needs at least 64 new entries
 env	KYTY_PIPELINE_CACHE_SAVE_ON_TERM=1	gpu=kyty	caches saved when the process is terminated too
 env	KK_COMPILE_STATS=10	gpu=kyty	diagnostics: a "[kk-archive] stats" line every 10 s while the driver's counters change (the shader gate reads it; a run ended at its --secs prints no exit line)
+env	KYTY_PIPELINE_LIST_TWINS=1	gpu=kyty	the list replay (prepare and launch phase) also builds each list pipeline in its other mip-statistics form (instrumented <-> plain pixel module): a draw picks the form from its bound images and the pipelines of the form a session did not journal never reach the list, so they compiled in play (fresh prepare, first 70 s: 123 driver pipelines, 116 Metal libraries, 113 of them the instrumented pixel text of a prepared plain one)
 env	KYTY_VRAM_BUDGET_MB=8000	gpu=kyty	GPU memory budget (the v1.3 memory-guard failure at 17.5 GB)
 env	KYTY_VRAM_IDLE_FRAMES=150	gpu=kyty	idle frames before GPU memory is trimmed
 # sarosmem 2026-12-03 (box 3, v1.4.6 stack from the package, USER save at the prologue): the ASTRO memory words as one bundle; without them
