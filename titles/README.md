@@ -14,7 +14,7 @@ Copy `example.env` to `titles/<TITLE ID>.env`. Git ignores every file here excep
 | `KK`, `LIBS`, `KYTY_LIB` | component builds to use (KosmicKrisp checkout, AnyPS5 build folder, Kyty library or its folder) |
 | `WORKDIR`, `USERDATA` | work folder (HOME of the run) and save folder |
 | `DUMP_VERIFY` | a command run after the title; non-zero is exit 99 "RUN MODIFIED THE DUMP" |
-| `PKG`, `PKGFSD`, `PKG_CACHE_DIR` | optional overrides for a package dump: the package, the `nps5-pkgfsd` helper and its index folder (shorthand for the ENV words `NPS5_PKG`, `NPS5_PKGFSD`, `NPS5_PKG_CACHE_DIR`; an ENV word of the same name wins). Not needed when `GAME` is the `.pkg` |
+| `PKG`, `PKGFSD`, `PKG_CACHE_DIR` | optional overrides for a package dump: the package, the `nps5-pkgfsd` helper and its index folder (shorthand for the ENV words `NPS5_PKG`, `NPS5_PKGFSD`, `NPS5_PKG_CACHE_DIR`; an ENV word of the same name wins). Not needed when `GAME` is the `.pkg`; set then, `PKG` must name that same package (else `nps5 run` refuses) |
 
 Order of everything: safety base < profile (`game.py --env`) < `ENV` here < scene pad < `--arm` < `--env`.
 `nps5 run <id> --scene worldmap --dry-run` prints the final environment, the binary and the command.
@@ -23,9 +23,9 @@ Order of everything: safety base < profile (`game.py --env`) < `ENV` here < scen
 dump's folder, or the `.pkg` itself. A package is recognised by its first bytes, whatever its name. nps5 then makes the game folder
 once (`<scratch>/game/<package name>/app0`: the game's executables copied out as they are, a small stub for every other file,
 `sce_sys`), finds the `nps5-pkgfsd` helper itself (beside the toolkit as `../nps5-pkgfsd`, in `ps5recomp/bin`, or on `PATH`) and
-reads the rest from the package while you play. `nps5 build <your .pkg>` builds from that same folder. Your build is recognised by
-its content: the profile's `build` row names the game version once (`canon=`, the program inside the eboot), so a dump whose
-`eboot.bin` is signed, fake-signed or already unwrapped is the same build and needs no setting; a dump of another version still
+reads the rest from the package while you play. When the package file changes, the game folder is made again from nothing. `nps5 build <your .pkg>` builds from that same folder. Your build is recognised by
+its content: the profile's `build` row names the game version once (`canon=`, the program inside the eboot), so every dump of
+that version is the same build, whatever form it keeps `eboot.bin` in, and needs no setting; a dump of another version still
 stops with "no build row". `--dry-run` prints `game: ...` and, when the content matched, `build <version> ... canon <id>`.
 
 **Folder or package (the rule underneath).** Any title can be read from its package: the source is the package exactly when `NPS5_PKG` and `NPS5_PKGFSD` are

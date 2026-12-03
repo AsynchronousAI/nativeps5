@@ -48,8 +48,8 @@ against 153 GB extracted); nothing in this profile changes. Set `GAME=<your .pkg
 `scripts/nps5 build <your .pkg> -o <apps folder>`: nps5 makes the game folder once (about 224 MB: the 41 executables copied out as
 they are, a stub for each of the other 266 files, `sce_sys`), finds `nps5-pkgfsd` and reads the rest from the package
 ([titles/README.md](../../titles/README.md)). `scripts/nps5 run PPSA07631 --dry-run` prints `game: ... (a package ...)` and
-`app0 source: package ...`. Whether the eboot inside is signed or unwrapped does not matter: the build row names the version by
-its content.
+`app0 source: package ...`. The build row names the version by its content, so any dump of
+01.005.002 matches.
 
 ## What the profile needs and why
 
