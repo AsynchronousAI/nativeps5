@@ -21,9 +21,10 @@ KNOWN_DIRTY = set()                  # v1.4.7: SAROS ships the repaired union li
 SAROS_V145_SHA256 = "99132a84c213879424a43e625fc4ed051238c3dd1894aa8db973e377172c6b46"
 
 # PPSA01325 pin (prlvl 2026-12-03): the upstream KytyPS5 list (732 pipelines) + the USER's laptop play sessions (journals + program
-# cache) + the box 3 sessions = 370 shaders, 425 permutations, 1012 pipelines; proved with verify --programs, prepared and run from the
-# USER's save on the laptop (hub: 2 KosmicKrisp pipelines live). Update only together with a PPSA01325 prepare + run.
-PLAYROOM_SHA256 = "a76d6491b1986a888fdd07ea0888f97bd6c24523457121db6abe5add734dc383"
+# cache) + the box 3 sessions (1012 pipelines), rebound with kyrebind (USER 2026-12-03, pipelines.kyplst.ship): the upstream records
+# carried another binding layout and never published (719 of 1012). 370 shaders, 423 permutations, 462 pipelines; verify --programs,
+# fresh prepare + hub run from the USER's save. Update only together with a PPSA01325 prepare + run.
+PLAYROOM_SHA256 = "340982f25ced0b5bd706687c1715234a454fcedd483ff0a09035c74bb54d841c"
 
 HAVE_ZSTD = True
 try:

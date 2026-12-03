@@ -56,6 +56,16 @@ class Gate(unittest.TestCase):
         open(os.path.join(self.g, "fast-math-deny.txt"), "a").write("00000000000000cc\n")
         self.assertTrue(any("codegen mismatch" in b for b in self.run_gate()))
 
+    def test_title_without_a_deny_file_is_the_empty_set(self):
+        # prlvl 2026-12-03: a title with no fast-math-deny.txt ships with the sum of the empty set; adding a file later is a mismatch
+        os.remove(os.path.join(self.g, "fast-math-deny.txt"))
+        empty = S.deny_set_sha256(os.path.join(self.g, "fast-math-deny.txt"))
+        self.assertEqual(empty, hashlib.sha256(b"").hexdigest())
+        self.write_record(deny_set_sha256=empty)
+        self.assertEqual(self.run_gate(), [])
+        open(os.path.join(self.g, "fast-math-deny.txt"), "w").write("00000000000000cc\n")
+        self.assertTrue(any("codegen mismatch" in b for b in self.run_gate()))
+
     def test_deny_comment_change_is_not(self):
         open(os.path.join(self.g, "fast-math-deny.txt"), "a").write("# a new comment\n00000000000000bb\n")
         self.assertEqual(self.run_gate(), [])

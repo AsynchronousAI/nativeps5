@@ -399,7 +399,7 @@ class AstroProfileTests(unittest.TestCase):
 
 class PlayroomListTests(unittest.TestCase):
     """playroom (2026-12-03): PPSA01325 ships a kyplst cache: the upstream KytyPS5 list (Jetsku 1dcc839f, 732 pipelines) + the harvested
-    play sessions (prlvl: 1012 pipelines).
+    play sessions, rebound (prlvl: 462 pipelines).
     The row is in that profile only; the list's .verified record must name these exact bytes and the profile's version."""
     D = os.path.join(game.REPO, "games", "PPSA01325")
 
@@ -469,9 +469,10 @@ class GuardRowSmallMacTests(unittest.TestCase):
 class AstroListTwinsTests(unittest.TestCase):
     """lcdiag (2026-11-30): KYTY_PIPELINE_LIST_TWINS=1 is a kyty profile word (the list replay also builds each list pipeline's other
     mip-statistics form, so it does not compile in play). A title carries it only once a fresh prepare + play run proved it there:
-    ASTRO BOT (lcdiag) and SAROS (sarosvar 2026-12-03, its list holds one form per pipeline too). No other profile carries it."""
+    ASTRO BOT (lcdiag), SAROS (sarosvar 2026-12-03, its list holds one form per pipeline too) and PPSA01325 (prlvl 2026-12-03: fresh
+    prepare + hub run from the USER save). No other profile carries it."""
     WORD = "KYTY_PIPELINE_LIST_TWINS"
-    VALIDATED = ASTRO_IDS + ("PPSA07631",)
+    VALIDATED = ASTRO_IDS + ("PPSA07631", "PPSA01325")
 
     def compose(self, tid, **kw):
         p = game.Profile(os.path.join(game.REPO, "games", tid))
@@ -509,6 +510,13 @@ class AstroListTwinsTests(unittest.TestCase):
             f = os.path.join(game.REPO, "games", tid, "game.tsv")
             if tid not in ASTRO_IDS and os.path.isfile(f):
                 self.assertNotIn("KYTY_PIPELINE_FAST_FIRST=1", open(f).read(), tid)
+
+    def test_validated_titles_carry_it_kyty_only_with_a_register_row(self):
+        for tid in self.VALIDATED:
+            self.assertEqual(self.compose(tid, gpu="kyty")[self.WORD], "1", tid)
+            self.assertNotIn(self.WORD, self.compose(tid, gpu="anyps5"), tid)
+            reg = open(os.path.join(game.REPO, "games", tid, "promotions.tsv")).read()
+            self.assertIn("%s\t%s=1\tKEEP" % (tid, self.WORD), reg, tid)
 
 
 class AstroIndirectMeshTests(unittest.TestCase):

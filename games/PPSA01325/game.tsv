@@ -65,4 +65,5 @@ env	KYTY_METALFX_MAX_IN_W=4096	gpu=kyty	largest scene width MetalFX scales (rend
 env	NPS5_KYTY_TRACE=0	gpu=kyty	as PPSA21567: no trace
 env	NPS5_KYTY_STATS=10	gpu=kyty	as PPSA21567: stats line every 10 s
 env	KYTY_FLIGHTREC_ALLTHREADS=1	gpu=kyty	as PPSA21567: flight-recorder dumps (only when KYTY_FLIGHTREC is on) backtrace every thread
+env	KYTY_PIPELINE_LIST_TWINS=1	gpu=kyty	the list replay also builds every list pipeline with the pixel stage's other (mip-statistics) form (as PPSA21567, PPSA07631)
 env_forbidden	KYTY_EOP_TIMESTAMPS=gpu	Metal counter heaps kernel-panicked the Mac

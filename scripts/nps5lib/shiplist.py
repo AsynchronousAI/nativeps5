@@ -14,7 +14,7 @@ import hashlib, os, re, sys
 
 sys.dont_write_bytecode = True
 # title -> (min shaders, min permutations, min pipelines) of the shipped list (kyty_pipeline_list info counts)
-FLOORS = {"PPSA21567": (1700, 2000, 3500)}
+FLOORS = {"PPSA21567": (1700, 2000, 3500), "PPSA01325": (370, 420, 460)}
 REQUIRED = ("decision", "source", "list_sha256", "codegen_sha256", "kyty", "kyty_fp", "deny_set_sha256", "counts")
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
 
@@ -33,12 +33,13 @@ def read_record(path):
 
 
 def deny_set_sha256(path):
-    """sha256 of the sorted unique 16-hex guest hashes of a fast-math-deny.txt ('' when the file is missing)."""
+    """sha256 of the sorted unique 16-hex guest hashes of a fast-math-deny.txt (a title without the file: the empty set, so a
+    title with no deny list can carry a ship record too; adding a deny file later then changes the sum and asks for a rebind)."""
     try:
         with open(path, errors="replace") as f:
             hs = sorted({l.strip() for l in f if re.fullmatch(r"[0-9a-f]{16}", l.strip())})
     except OSError:
-        return ""
+        hs = []
     return hashlib.sha256("\n".join(hs).encode()).hexdigest()
 
 

@@ -128,6 +128,8 @@ class Shipped(unittest.TestCase):
     # ASTRO BOT: PPSA21564 (01.007) and its EU package build PPSA21567 (01.019) are one game with two profiles (tests/test_game.py
     # ASTRO_IDS); the memgov words were promoted for that game, so both profiles carry them and no other title does.
     ASTRO_IDS = ("PPSA21564", "PPSA21567")
+    # PPSA01325 carried the governor (kyty only) since its profile was added; it got a register only later (prlvl 2026-12-03)
+    GOVERNOR_FROM_THE_START = ("PPSA01325",)
 
     def test_memgov_words_gated_to_kyty_and_never_raise_the_limit(self):
         # memgrow-2026-11-25: the footprint governor and the rscale load hold are profile words for the kyty back end only.
@@ -135,6 +137,10 @@ class Shipped(unittest.TestCase):
             self.assertEqual(memgov_problems(REPO, gid), [], gid)
         for t in P.titles_with_register(REPO):
             if t in self.ASTRO_IDS:
+                continue
+            if t in self.GOVERNOR_FROM_THE_START:
+                rows = [l.split("\t") for l in open(os.path.join(REPO, "games", t, "game.tsv")) if l.startswith("env\tKYTY_FOOTPRINT_GOVERNOR=")]
+                self.assertEqual([(r[1], r[2]) for r in rows], [("KYTY_FOOTPRINT_GOVERNOR=1", "gpu=kyty")], t)
                 continue
             self.assertNotIn("KYTY_FOOTPRINT_GOVERNOR", P.compose(REPO, t), t)
 

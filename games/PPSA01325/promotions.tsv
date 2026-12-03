@@ -5,3 +5,4 @@ PPSA01325	NPS5_KYTY_TRACE=0	KEEP	playroom-2026-12-03 section 7; prlvl_hub1 (diag
 PPSA01325	NPS5_KYTY_STATS=10	KEEP	playroom-2026-12-03 section 7; prlvl_hub1 (diagnostic word as PPSA21567, no codegen or cache key change)	2026-12-03	pending	prlvl	parity with PPSA21567
 PPSA01325	KYTY_FLIGHTREC_ALLTHREADS=1	KEEP	playroom-2026-12-03 section 7; prlvl_hub1 (diagnostic word as PPSA21567, no codegen or cache key change)	2026-12-03	pending	prlvl	parity with PPSA21567
 PPSA01325	MallocLargeCache=0	NEUTRAL	playroom-2026-12-03 section 7 (not A/B-ed on this title)	2026-12-03	optin	prlvl	PPSA21567/PPSA07631 KEEP; needs a footprint A/B here before the profile carries it
+PPSA01325	KYTY_PIPELINE_LIST_TWINS=1	KEEP	playroom-2026-12-03 section 7; prepare2 + prlvl_hub2 (fresh prepare, hub from the USER save)	2026-12-03	pending	prlvl	as PPSA21567/PPSA07631 (sarosvar)
