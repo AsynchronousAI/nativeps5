@@ -1,6 +1,6 @@
 scripts/check.sh --selftest
 for f in scripts/*.sh host/*.sh kosmickrisp/build-kosmickrisp.sh tools/*/*.sh; do bash -n "$f" || exit 1; done
-python3 -I -m py_compile scripts/nps5_check.py tools/xray/xray.py tools/agxdis/agxdis.py tools/shaderlab/*.py host/gpucache_prune.py games/game.py tests/test_game.py scripts/nps5lib/hw.py tests/test_hw.py tests/test_share.py scripts/nps5 scripts/nps5lib/run.py scripts/nps5lib/metal.py scripts/nps5lib/ovguard.py scripts/nps5lib/harvestall.py tests/test_harvestall.py scripts/nps5lib/patch.py scripts/nps5lib/watch.py scripts/nps5lib/scenery.py scripts/nps5lib/scenerycheck.py tests/test_scenery_chain.py tests/test_scenery.py tests/test_levelfix.py
+python3 -I -m py_compile scripts/nps5_check.py tools/xray/xray.py tools/agxdis/agxdis.py tools/shaderlab/*.py host/gpucache_prune.py games/game.py tests/test_game.py scripts/nps5lib/hw.py tests/test_hw.py tests/test_share.py scripts/nps5 scripts/nps5lib/run.py scripts/nps5lib/metal.py scripts/nps5lib/ovguard.py scripts/nps5lib/harvestall.py tests/test_harvestall.py scripts/nps5lib/patch.py scripts/nps5lib/watch.py scripts/nps5lib/scenery.py scripts/nps5lib/usersettings.py tests/test_usersettings.py scripts/nps5lib/scenerycheck.py tests/test_scenery_chain.py tests/test_scenery.py tests/test_levelfix.py
 python3 -I tests/test_check.py
 python3 -I tests/test_game.py
 python3 -I tests/test_ovguard.py
@@ -59,3 +59,4 @@ python3 -I tests/test_pkgsource.py    # the dump as a folder, a stub tree or the
 python3 -I tests/test_buildid.py      # one build ID for SELF / fake-signed SELF / unwrapped ELF; build rows; nps5 run resolution (synthetic)
 python3 -I -m py_compile tools/pack_standalone_app.py tests/test_pack_standalone_app.py
 python3 -I tests/test_pack_standalone_app.py   # nps5 build packer: env rewrite, absolute-path check, bundle check, no dump moves
+python3 -I tests/test_usersettings.py # usersettings rows: game settings file, absent keys only, opt-out, shipped SAROS row

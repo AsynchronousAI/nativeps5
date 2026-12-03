@@ -29,7 +29,9 @@ Game note. No game data is here and none is accepted; you need your own dump ([C
    **Check the build log:** its `HLE imports` line must say `146 linked PRX` and `53 unresolved`. `0 linked PRX` means the game's own libc was
    not found, and the run then logs `Called unimplemented function '_Iswctype'` and stays black.
    Measured on an M5 Pro: about seven minutes (681,000 functions); the program is 776 MB.
-3. **Create `titles/PPSA07631.env`** from `titles/example.env`: `BIN` (the program `nps5 build` printed), `GAME` (your dump: its folder or its .pkg), `GPU=kyty`.
+3. **Create `titles/PPSA07631.env`** from `titles/example.env`: `BIN` (the program `nps5 build` printed), `GAME` (your dump: its folder or its .pkg), `GPU=kyty`,
+   and `USERDATA=<a folder of your own>` (saves and the game's settings file live there; without it the game has no `/download0`, cannot
+   keep its settings, and `nps5 run` warns that the profile's scalability settings are not applied).
 4. **The Unreal console-variable list (required).** The profile's cvar settings (below) and `NPS5_TITLE_RESOLUTION` need the title's cvar
    list (`NPS5_UECVAR_LIST`) made from your own eboot. `nps5 run PPSA07631` refuses to start (exit 78) when it is missing or not a file:
    without it the runtime only logs `need NPS5_UECVAR_LIST` and sets nothing, which showed as flicker, stalls and about 120 ms frames.
@@ -65,14 +67,16 @@ they are, a stub for each of the other 266 files, `sce_sys`), finds `nps5-pkgfsd
 | `NPS5_AVPLAYER_VT=2` | movies decode on the Apple video decoder |
 | `NPS5_UECVAR_SET`: Nanite compute culling, ray tracing, primitive and mesh-shader raster off; `r.LightFunctionQuality=1` | what a Mac cannot afford, and the lighting look: `r.LightFunctionQuality=1` gives the console's darker, moodier light at no measured cost (scene luminance 88 -> 41, console 21; an owner playtest approved it) |
 | `KYTY_VRAM_BUDGET_MB=8000` | GPU memory planning |
+| `usersettings` row: the 12 scalability groups `sg.*Quality=0` in the game's `gameusersettings.ini` | `nps5 run` writes them into your settings file under `USERDATA` before the game starts: it adds only keys the file does not have (a value you set yourself stays), creates the file if there is none, and keeps a copy of a file it edits as `gameusersettings.ini.bak-nps5`. `NPS5_USERSETTINGS=0` (environment or `--env`) turns it off. Measured on an M5 Pro 24 GB (a save at the prologue, virtual-pad route, 150 s, one run each): after the prologue movie p50 28.2 ms / p99 35.5 ms with the groups at 0, against 93-96 ms with the game's default groups |
+| `MallocLargeCache=0`, `KYTY_TEXTURE_STAGING_MB=64`, `KYTY_TEXTURE_RESIDENT_TRIM=1`, `KYTY_TEX_MIP_SKIP=2`, `KYTY_MEMTRIM_BIG_WIDTH=2400` | footprint: same measurement, peak 14.0 GB with them against 15.4 GB without (groups at 0); with the default groups they were what kept the title under the guard (peak 16.1-16.4 GB; without them the guard stopped it 32-63 s in). No frame-time cost measured (28.2 ms with, 31.6 ms without, n=1). `NPS5_KYTY_ALIAS_TRIM_MS` is not set: it crashed this title |
 | footprint guard `NPS5_SELF_MEM_LIMIT_MB=17408` (`game.tsv`) | the title stays at 15-16 GB; the guard is never raised to make a scene pass |
 
 **Scene resolution.** Not in the profile: it needs the cvar list. The tested configuration sets
 `r.ScreenPercentage=33.34`, `r.DynamicRes.MinScreenPercentage=33.34`, `r.DynamicRes.MaxScreenPercentage=33.34` and
 `r.SecondaryScreenPercentage.GameViewport=100` through `NPS5_UECVAR_SET` (the title's own TSR upscales to 4K), or `NPS5_TITLE_RESOLUTION=1280x720`.
-Set `NPS5_UECVAR_SET_FOR=100000` so the values are kept for the whole run (the default stops after 120 s). Also set the game's
-scalability settings to 0 (`sg.*Quality=0` in the game user settings). Heavier shadows cost: cascaded +11-19 ms, virtual shadow maps
-+34 ms and the footprint guard.
+Set `NPS5_UECVAR_SET_FOR=100000` so the values are kept for the whole run (the default stops after 120 s). The game's scalability
+settings are set to 0 by the profile (`usersettings` row above; you no longer edit the file by hand). Heavier shadows cost: cascaded
++11-19 ms, virtual shadow maps +34 ms and the footprint guard.
 
 **Optional, off by default (all experimental):**
 

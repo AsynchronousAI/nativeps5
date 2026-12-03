@@ -250,3 +250,13 @@ Secondary leads from these results (not yet tried or still open):
 5. Proof is synthetic (tests/test_prepresume.py): a simulated Kyty/KK is killed before every unit of work of a whole prepare, and the
    resumed prepare does exactly the uninterrupted prepare's work. Wall-time saving on a real title: not measured yet (box 3 recipe in the
    handoff). NPS5_PREPARE_FEED_STORE=1 (pass-1 background store build) is off until that A/B.
+
+## sarosmem: SAROS frame time was the game's own scalability settings (2026-12-03, v1.4.7)
+
+1. With no game settings file the title runs its default scalability groups: 93-96 ms p50 after the prologue on an M5 Pro, and the
+   footprint passes the 17408 MiB guard (17.5-17.9 GB). The older 35-41 ms numbers were measured with `sg.*Quality=0` in the file.
+2. Groups at 0: p50 28-32 ms, peak 15.4 GB; plus MallocLargeCache=0 / STAGING 64 / RESIDENT_TRIM / MIP_SKIP 2 / BIG_WIDTH 2400:
+   14.0 GB, no frame-time cost (n=1). The profile now writes the groups (`usersettings` row, absent keys only).
+3. Tried and failed on SAROS: `NPS5_KYTY_ALIAS_TRIM_MS=1000` (crash in a draw-preparation read through a trimmed alias view);
+   `KYTY_FAULT_AHEAD_ADAPT=0 KYTY_FAULT_AHEAD_KB=16` (+3 ms, 2.4x the faults); `NPS5_AVPLAYER_VT=0` (not the memory cause).
+

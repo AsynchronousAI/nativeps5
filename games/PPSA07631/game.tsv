@@ -98,6 +98,12 @@ env	NPS5_KK_SWITCH_TREE=1	gpu=kyty	KosmicKrisp switch tree
 env_required	NPS5_UECVAR_LIST	the Unreal console-variable list made from your own eboot (README step 4); without it the cvar fixes (Nanite compute culling, ray tracing and mesh raster off, r.LightFunctionQuality=1, resolution) silently do not apply: flicker, stalls and about 120 ms frames
 env_forbidden	KYTY_EOP_TIMESTAMPS=gpu	Metal counter heaps kernel-panicked the Mac
 
+# ---- The game's own settings (scripts/nps5lib/usersettings.py) ----
+# sarosmem 2026-12-03 (box 3, v1.4.6 stack, USER save, moving pad, 150 s): with these scalability groups at 0 the frame after the prologue is
+# p50 28-32 ms (default groups: 93-96 ms) and the footprint 15.4 GB peak without the memory rows (14.0 with them). Only absent keys are added:
+# a player's own values stay. NPS5_USERSETTINGS=0 turns it off.
+usersettings	guest/saved/ps5/gameusersettings.ini	ScalabilityGroups	sg.ResolutionQuality=0 sg.ViewDistanceQuality=0 sg.AntiAliasingQuality=0 sg.ShadowQuality=0 sg.GlobalIlluminationQuality=0 sg.ReflectionQuality=0 sg.PostProcessQuality=0 sg.TextureQuality=0 sg.EffectsQuality=0 sg.FoliageQuality=0 sg.ShadingQuality=0 sg.LandscapeQuality=0	scalability groups at 0: the frame time and the footprint the profile was measured with
+
 # ---- Facts ----
 fact.content_version	01.005.002 (sce_sys/param.json contentVersion), SDK 11.00
 fact.footprint_gb	15-16 in gameplay (about 7 resident, 3 compressed, 5 GPU)

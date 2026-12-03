@@ -93,6 +93,11 @@ def _buildid():
     m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m); return m
 
 
+def _usersettings():
+    spec = importlib.util.spec_from_file_location("nps5_usersettings", os.path.join(HERE, "usersettings.py"))
+    m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m); return m
+
+
 def _patch():
     spec = importlib.util.spec_from_file_location("nps5_patch", os.path.join(HERE, "patch.py"))
     m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
@@ -182,6 +187,7 @@ class Plan:
         self.live = None                       # (scenery.Live, state file) when the scenery keys are on
         self.source = None                     # pkgsource.source_of: folder or package (set by compose)
         self.game = None                       # pkgsource.detect: what titles GAME/APP0 points at (folder, stub tree, package)
+        self.usersettings = []                 # (file, section, [(key, value)], why): written before the game starts (usersettings.py)
     def put(self, k, v, layer):
         if k not in self.env:
             self.order.append(k)
@@ -792,6 +798,11 @@ def compose(tid, opts, environ=None, g=None):
             raise Refuse(why, 2)
     # 5b. the player's scenery setting (off unless asked: nothing is added)
     scenery_overlay(plan, p, opts, environ, scratch, titles.get("APP0") or "", bool(opts.get("dry")), gpu)
+    # 5c. the profile's usersettings rows: keys the game's own settings file below /download0 gets when absent (written in execute)
+    us = _usersettings()
+    rows = [us.parse_row(r) for r in p.get("usersettings")]
+    plan.usersettings, w = us.plan_rows(rows, plan.env, environ)
+    plan.warnings += w
     # checks and binary
     check_final(g, p, plan, secs, environ, gpu)
     # where the files come from: the folder, or the package when NPS5_PKG + NPS5_PKGFSD are in the final environment (the runtime's rule)
@@ -1258,6 +1269,7 @@ def dry_run_text(plan, bininfo=None):
     o.append("env:")
     o += ["  %s=%s" % (k, plan.env[k]) for k in plan.order]
     o.append("command: cd %s && env -i PATH=/usr/bin:/bin <env above> %s" % (os.path.join(plan.run_dir, "frames"), " ".join(shlex.quote(a) for a in command_line(plan))))
+    o += ["usersettings: %s [%s]: will add the absent keys of %s" % (f, sec, " ".join("%s=%s" % x for x in kv)) for f, sec, kv, _ in plan.usersettings]
     o += ["warning: " + w for w in plan.warnings]
     return "\n".join(o) + "\n"
 
@@ -1543,6 +1555,8 @@ def execute(plan, opts, environ, queue_factory=Queue, popen=subprocess.Popen, ha
             build_patched(plan.sel, plan.p, environ); plan.sel["state"] = "ready"
         info = verify_binary(None, plan.p, plan.sel, environ, plan=plan)
         for n in info["notes"]: print("nps5 run: note: " + n, file=sys.stderr)
+        for l in _usersettings().apply(plan.usersettings):
+            print("nps5 run: " + l, file=sys.stderr); plan.warnings.append(l)
         aside = set_aside(plan.run_dir)
         if aside:
             print("nps5 run: note: tag %s was used before; the earlier run is now %s" % (plan.tag, os.path.basename(aside)), file=sys.stderr)

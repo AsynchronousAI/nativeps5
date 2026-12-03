@@ -29,6 +29,7 @@
 #   sceneryset <preset> <cat>[=<keep percent>][,<cat>...]; which categories a preset removes (reduced | minimal | balanced | performance); =N keeps N percent of that category's removable objects
 #   drawskip  <level> <cat>[+<cat>] vs=<hash16> ps=<hash16|->; Kyty instant draw skip pair (scene-gated; only with `nps5 run --scenery-keys on`)
 #   levelfix  <level> src=<sha256> class=<class> object=<len>:<hash16> attr=<Attribute> old=<v> new=<v>; one level-file value, applied to your own copy through the overlay (default on, NPS5_LEVELFIX=0 off; scripts/nps5lib/scenery.py)
+#   usersettings <file below download0> <ini section> <key=value words> [why]; keys the game's own settings file must have (nps5 run adds absent keys only, never changes the player's values, backs up an edited file as .bak-nps5; NPS5_USERSETTINGS=0 off; scripts/nps5lib/usersettings.py)
 #   stage     S0..S8 (evidence per stage is checked: see game.py STAGE_EVIDENCE)
 # Free keys: fact.<anything> is never read by a tool (people and the README only). Any other unknown key is an error.
 # Conditional env rows: `env<TAB>KYTY_X=1<TAB>gpu=kyty,class=perf<TAB>why`. All conditions must hold (AND). Only conditions whose
@@ -80,6 +81,7 @@ ue5	ue5row	no	one	-	-	cache, run	UE5 shader library decoder: guest vaddr, finger
 sceneryset	sceneryset	no	many	-	-	run	preset table of the `scenery` setting: which categories (and what keep percent) reduced / minimal / balanced / performance remove
 drawskip	drawskip	no	many	-	-	run, kyty	instant draw skip: one guest vertex/pixel program pair that draws only objects of the named categories in that level (the table Kyty reads with the scenery keys)
 scenery	scenery	no	many	-	-	run	the player's `scenery` setting (nps5 run --scenery): rows that say which level objects a preset removes; no row = the setting does nothing for the title
+usersettings	usersettings	no	many	-	-	run	settings the game's own settings file below /download0 gets when absent (the player's values stay; opt out NPS5_USERSETTINGS=0)
 levelfix	levelfix	no	many	-	-	run	level-file attribute fixes (nps5 run, default on; NPS5_LEVELFIX=0 turns off): one object (by hashed name suffix), one attribute, expected old value, new value; a game version whose level file hashes differently gets no overlay and one warning
 uecvars	relpath	no	one	-	-	run	Unreal console-variable table
 stage	stage	no	one	S0|S1|S2|S3|S4|S5|S6|S7|S8	-	game.py check, README	bring-up stage reached

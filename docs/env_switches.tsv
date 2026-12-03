@@ -2424,6 +2424,7 @@ NPS5_UNRESOLVED_RET0	ps5recomp		pkg/runtime/core/recomp_runtime.c
 NPS5_UNWIND_LOG	ps5recomp		pkg/runtime/modules/libkernel/ps4_kernel_sys.c
 NPS5_USERDATA_DIR	nativeps5		scripts/nps5lib/run.py
 NPS5_USERDATA_DIR	ps5recomp		pkg/runtime/kernel/vfs/ps4_vfs.c
+NPS5_USERSETTINGS	nativeps5	`0` stops `nps5 run` from adding a profile's `usersettings` keys to the game's own settings file below /download0 (default on; only absent keys are added, the player's values stay, an edited file is backed up as .bak-nps5)	scripts/nps5lib/usersettings.py
 NPS5_VFS_DEVLOG	ps5recomp		pkg/runtime/kernel/vfs/ps4_vfs.c
 NPS5_VFS_DIRCACHE	ps5recomp		pkg/runtime/kernel/vfs/ps4_vfs.c
 NPS5_VFS_HOLE_CHECK	ps5recomp		pkg/runtime/kernel/vfs/ps4_vfs.c
