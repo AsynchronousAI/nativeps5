@@ -227,6 +227,66 @@ class Detect(Base):
         with self.assertRaises(OSError):
             ps.make_game_folder(self.pkg, self.helper, app0, None, os.path.join(self.d, "none.py"), client=FakeClient({}))
 
+    def _make(self, files, app0=None, stubs_run=None):
+        app0 = app0 or ps.game_folder(self.pkg, os.path.join(self.d, "s"))
+        tool = os.path.join(self.d, "pkgref_stubs.py"); put(tool, "")
+        ps.make_game_folder(self.pkg, self.helper, app0, None, tool, log=lambda m: None, client=FakeClient(files),
+                            run=stubs_run or (lambda cmd: type("R", (), {"returncode": 0})()))
+        return app0
+
+    def test_entry_names_outside_the_folder_are_never_written(self):
+        out = os.path.join(self.d, "outside"); os.makedirs(out)
+        app0 = ps.game_folder(self.pkg, os.path.join(self.d, "s")); os.makedirs(app0)
+        os.symlink(out, os.path.join(app0, "sce_module"))                    # a link inside the folder pointing out of it
+        exe = b"\x7fELF" + b"E" * 8
+        self._make({"eboot.bin": exe, "../up.bin": exe, "/abs.bin": exe, "a\\b.prx": exe, "nul\0x.prx": exe, "ctl\x01.prx": exe,
+                    "./dot.bin": exe, "a//b.bin": exe, "sce_module/libc.prx": exe}, app0)
+        self.assertEqual(os.listdir(out), [])
+        self.assertEqual(sorted(os.listdir(app0)), ["eboot.bin", "sce_module"])
+        for bad in ("../x", "/x", "a\\b", "x\0", "x\n", "", "a//b", "./a", "a/."):
+            self.assertIsNone(ps.safe_rel(bad), bad)
+        self.assertEqual(ps.safe_rel("sce_module/libc.prx"), "sce_module/libc.prx")
+
+    def test_another_package_on_the_same_path_leaves_nothing_of_the_old_one(self):
+        def stubs_v1(cmd):
+            os.makedirs(os.path.join(cmd[-1], "sce_sys"), exist_ok=True); put(os.path.join(cmd[-1], "sce_sys", "param.json"), "v1")
+            stub(cmd[-1], "old_only.dat"); return type("R", (), {"returncode": 0})()
+        app0 = self._make({"eboot.bin": b"\x7fELF-v1", "sce_module/gone.prx": b"\x7fELF-v1"}, stubs_run=stubs_v1)
+        self.assertTrue(ps.folder_ready(self.pkg, app0))
+        put(self.pkg, b"\x7fCNT-v2"); os.utime(self.pkg, ns=(7, 7))          # the player replaced the package (same name)
+        self._make({"eboot.bin": b"\x7fELF-v2"}, app0)
+        with open(os.path.join(app0, "eboot.bin"), "rb") as f:
+            self.assertEqual(f.read(), b"\x7fELF-v2")
+        for old in ("sce_module/gone.prx", "sce_sys/param.json", "old_only.dat" + ps.SEG):
+            self.assertFalse(os.path.exists(os.path.join(app0, old)), old)    # pkgref_stubs.py never replaces a real file
+        self.assertTrue(ps.folder_ready(self.pkg, app0))
+        self.assertFalse(os.path.exists(os.path.join(os.path.dirname(app0), ps.MAKING)))
+
+    def test_a_make_cut_short_is_made_again_from_nothing(self):
+        app0 = ps.game_folder(self.pkg, os.path.join(self.d, "s"))
+        with self.assertRaises(OSError):
+            self._make({"eboot.bin": b"\x7fELF1234", "sce_module/half.prx": b"\x7fELF"}, app0,
+                       stubs_run=lambda cmd: type("R", (), {"returncode": 3})())
+        self.assertTrue(os.path.exists(os.path.join(os.path.dirname(app0), ps.MAKING)))
+        self._make({"eboot.bin": b"\x7fELF1234"}, app0)
+        self.assertFalse(os.path.exists(os.path.join(app0, "sce_module")))
+        self.assertTrue(ps.folder_ready(self.pkg, app0))
+
+    def test_a_folder_nps5_did_not_make_is_never_emptied(self):
+        app0 = ps.game_folder(self.pkg, os.path.join(self.d, "s")); os.makedirs(app0)
+        put(os.path.join(app0, "mine.txt"), "x")                              # no game.json / game.json.making beside it
+        self._make({"eboot.bin": b"\x7fELF1234"}, app0)
+        self.assertTrue(os.path.isfile(os.path.join(app0, "mine.txt")))
+        link = os.path.join(self.d, "s2", "game", "x", "app0"); os.makedirs(os.path.dirname(link)); os.symlink(self.dump, link)
+        with self.assertRaises(OSError):
+            self._make({"eboot.bin": b"\x7fELF1234"}, link)
+        self.assertTrue(os.path.isfile(os.path.join(self.dump, "eboot.bin")))
+
+    def test_game_and_app0_both_set_is_noted(self):
+        g = ps.detect({"GAME": self.dump, "APP0": self.stubs}, {}, "/s")
+        self.assertEqual(g["app0"], self.dump); self.assertTrue(any("GAME and APP0" in n for n in g["notes"]))
+        self.assertEqual(ps.detect({"GAME": self.dump, "APP0": self.dump}, {}, "/s")["notes"], [])
+
     def test_folder_nps5_made_remembers_its_package(self):
         app0 = ps.game_folder(self.pkg, os.path.join(self.d, "s")); os.makedirs(app0)
         put(os.path.join(app0, "eboot.bin"), b"\x7fELF"); stub(app0, "param.sfx")
@@ -248,9 +308,41 @@ class ComposeDetect(Compose):
 
     def test_explicit_words_still_win_over_detection(self):
         self.env["NPS5_PKGFSD"] = self.helper
+        same = os.path.join(self.d, "same.pkg"); os.symlink(self.pkg, same)
+        p = self.plan('GAME="%s"\nBIN=/b/native\nENV="NPS5_PKG=%s NPS5_PKG_CACHE_DIR=/idx"\n' % (self.pkg, same))
+        self.assertEqual((p.env["NPS5_PKG"], p.env["NPS5_PKG_CACHE_DIR"]), (same, "/idx"))
+        self.assertEqual(p.source["problems"], [])                            # the same package under another name
+
+    def test_package_word_naming_another_package_is_refused(self):
+        # the game folder (executables, stubs) would come from GAME and every other file from NPS5_PKG
+        self.env["NPS5_PKGFSD"] = self.helper
         other = os.path.join(self.d, "other.pkg"); put(other, b"\x7fFIH")
-        p = self.plan('GAME="%s"\nBIN=/b/native\nENV="NPS5_PKG=%s NPS5_PKG_CACHE_DIR=/idx"\n' % (self.pkg, other))
-        self.assertEqual((p.env["NPS5_PKG"], p.env["NPS5_PKG_CACHE_DIR"]), (other, "/idx"))
+        for text in ('ENV="NPS5_PKG=%s"\n' % other, 'PKG="%s"\n' % other):
+            p = self.plan('GAME="%s"\nBIN=/b/native\n' % self.pkg + text)
+            self.assertTrue(any("NPS5_PKG is %s" % other in w for w in p.source["problems"]), p.source)
+        self.assertIsNone(ps.package_mismatch({"pkg": None}, {"NPS5_PKG": other}))   # a stub tree you made: the words decide
+
+    def test_real_start_makes_the_game_folder_before_the_level_files_are_read(self):
+        # the scenery / level-fix step reads APP0's level files: on the first start from a package they must be there
+        self.env["NPS5_PKGFSD"] = self.helper
+        put(os.path.join(self.d, "titles", "PPSA00001.env"), 'GAME="%s"\nBIN=/b/native\n' % self.pkg)
+        seen, made = [], []
+        real_ps, real_ov = run._pkgsource, run.scenery_overlay
+        class P:
+            def __getattr__(s, n): return getattr(ps, n)
+            @staticmethod
+            def make_game_folder(pkg, helper, app0, cache, tool, log=None):
+                os.makedirs(app0, exist_ok=True); put(os.path.join(app0, "eboot.bin"), b"\x7fELF"); made.append((pkg, helper))
+        run._pkgsource = lambda: P()
+        run.scenery_overlay = lambda plan, p, opts, environ, scratch, app0, dry, gpu="kyty": seen.append(os.path.isfile(os.path.join(app0, "eboot.bin")))
+        try:
+            tid, opts = run.parse_args(["PPSA00001"])
+            plan = run.compose(tid, opts, self.env)
+        finally:
+            run._pkgsource, run.scenery_overlay = real_ps, real_ov
+        self.assertEqual((made, seen), ([(self.pkg, self.helper)], [True]))
+        self.assertTrue(plan.game["made"])
+        self.assertEqual(run.ensure_game_folder(plan, self.env), None)         # once
 
     def test_package_without_any_helper_is_refused_with_the_search_named(self):
         p = self.plan('GAME="%s"\nBIN=/b/native\n' % self.pkg)

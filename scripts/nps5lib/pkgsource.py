@@ -47,11 +47,31 @@ def stub_count(app0, limit=1):
     return n
 
 
-def source_of(env, app0):
-    """-> dict(mode='dir'|'pkg', problems=[...], notes=[...]) for the final run environment and APP0.
-    A problem stops the start (exit 2); a note is printed and recorded."""
+def _same_file(a, b):
+    try:
+        return os.path.samefile(a, b)
+    except OSError:
+        return os.path.abspath(a) == os.path.abspath(b)
+
+
+def package_mismatch(game, env):
+    """GAME names a package (or a game folder nps5 made from one) but the final NPS5_PKG is another file: the executables and
+    the stubs would come from one package and every other file from the other. -> the problem, or None."""
+    want, got = (game or {}).get("pkg"), env.get("NPS5_PKG", "")
+    if not want or not got or _same_file(want, got):
+        return None
+    return ("GAME is the package %s but NPS5_PKG is %s: the game folder is made from the first and the rest would be read from the "
+            "second. Drop the PKG key / NPS5_PKG word (GAME is enough) or point both at the same package" % (want, got))
+
+
+def source_of(env, app0, game=None):
+    """-> dict(mode='dir'|'pkg', problems=[...], notes=[...]) for the final run environment and APP0 (game: detect() of
+    titles GAME, checked against NPS5_PKG). A problem stops the start (exit 2); a note is printed and recorded."""
     pkg, helper = env.get("NPS5_PKG", ""), env.get("NPS5_PKGFSD", "")
     problems, notes = [], []
+    bad = package_mismatch(game, env)
+    if bad:
+        problems.append(bad)
     stubs = bool(app0) and os.path.isdir(app0) and stub_count(app0) > 0
     if not pkg and not helper:
         if stubs:
@@ -96,6 +116,7 @@ NEVER_COPY = {"sce_sys/about/right.sprx"}
 EXE_MAGICS = (bytes.fromhex("4f153d1d"), bytes.fromhex("5414f5ee"), b"\x7fELF")
 FOLDER_FORMAT = "nps5game/1"
 MARK = "game.json"
+MAKING = "game.json.making"                        # beside app0 while nps5 makes it: a cut-short make is remade from scratch
 HELPER = "nps5-pkgfsd"
 
 
@@ -153,6 +174,8 @@ def detect(titles, environ, scratch):
     titles GAME (or APP0) is the player's dump: a folder (extracted dump or a stub tree) or a package file."""
     given = titles.get("GAME") or titles.get("APP0") or ""
     out = dict(given=given, app0=given, kind="folder", pkg=None, made=True, words=[], notes=[])
+    if titles.get("GAME") and titles.get("APP0") and titles["GAME"] != titles["APP0"]:
+        out["notes"].append("GAME and APP0 are both set: GAME %s is used, APP0 %s is not" % (titles["GAME"], titles["APP0"]))
     if given and os.path.isfile(given) and is_package(given):
         out.update(kind="package", pkg=given, app0=game_folder(given, scratch))
         out["made"] = folder_ready(given, out["app0"])
@@ -255,30 +278,59 @@ class PkgReader:
             self.c.close()
 
 
+def safe_rel(path):
+    """A package entry name as a relative path inside the game folder, or None (the rule of ps5recomp tools/pkgref_stubs.py:
+    no absolute path, no backslash, NUL or control character, no empty, '.' or '..' part)."""
+    if not path or path.startswith("/") or "\\" in path or any(ord(c) < 0x20 or ord(c) == 0x7F for c in path):
+        return None
+    if any(x in ("", ".", "..") for x in path.split("/")):
+        return None
+    return path
+
+
+def _inside(root, path):
+    r = os.path.realpath(root)
+    return os.path.realpath(path) == r or os.path.realpath(path).startswith(r + os.sep)
+
+
 def make_game_folder(pkg, helper, app0, cache_dir, stubs_tool, log=print, client=None, run=subprocess.run):
     """Makes the game folder of a package (once; again when the package changed): every executable (.bin/.prx/.sprx whose
     first bytes are a SELF or an ELF, except sce_sys/about/right.sprx) is copied out exactly as it is in the package, then
-    pkgref_stubs.py writes a stub for every other file and copies sce_sys. game.json beside app0 is written last."""
+    pkgref_stubs.py writes a stub for every other file and copies sce_sys. game.json beside app0 is written last.
+    A folder nps5 made before (game.json or game.json.making beside it) for another package, or a make cut short, is
+    emptied first: pkgref_stubs.py never replaces a real file, so the old package's sce_sys, executables and stubs of files
+    the new package lacks would stay. Entry names outside the folder (pkgref_stubs.py's rule, symlinks) are never written."""
     if folder_ready(pkg, app0):
         return False
     if not (stubs_tool and os.path.isfile(stubs_tool)):
         raise OSError("ps5recomp tools/pkgref_stubs.py not found (%s): set NPS5_RECOMP_DIR" % stubs_tool)
+    parent = os.path.dirname(app0)
+    mark, making = os.path.join(parent, MARK), os.path.join(parent, MAKING)
+    if os.path.islink(app0):
+        raise OSError("game folder %s is a symlink: nps5 only makes a real folder there" % app0)
+    if (os.path.exists(mark) or os.path.exists(making)) and os.path.isdir(app0):
+        shutil.rmtree(app0)                                # nps5's own folder of another package (or cut short): made again from nothing
     os.makedirs(app0, exist_ok=True)
-    mark = os.path.join(os.path.dirname(app0), MARK)
+    with open(making, "w") as f:
+        json.dump(_pkg_stamp(pkg), f, sort_keys=True)
     if os.path.exists(mark):
-        os.remove(mark)                                    # an older package's folder: remade below, real files are replaced
+        os.remove(mark)
     c = client or PkgClient(helper, pkg, cache_dir)
-    n = 0
+    n, refused = 0, 0
     try:
         for fid, size, path in c.list():
-            if not path.lower().endswith(EXE_SUFFIXES) or path in NEVER_COPY or size < 4 or ".." in path.split("/") or path.startswith("/"):
+            if not path.lower().endswith(EXE_SUFFIXES) or path in NEVER_COPY or size < 4:
                 continue
+            if safe_rel(path) is None:
+                refused += 1; continue
             if c.read(fid, 0, 4) not in EXE_MAGICS:
                 continue
             dest = os.path.join(app0, path); tmp = dest + ".part"
             os.makedirs(os.path.dirname(dest), exist_ok=True)
+            if not _inside(app0, os.path.dirname(dest)) or os.path.islink(dest) or os.path.islink(tmp):
+                refused += 1; continue
             h = hashlib.sha256()
-            with open(tmp, "wb") as f:
+            with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), 0o644), "wb") as f:
                 off = 0
                 while off < size:
                     b = c.read(fid, off, min(4 << 20, size - off))
@@ -289,7 +341,8 @@ def make_game_folder(pkg, helper, app0, cache_dir, stubs_tool, log=print, client
     finally:
         if client is None:
             c.close()
-    log("nps5: game folder %s: %d executables copied from the package as they are" % (app0, n))
+    log("nps5: game folder %s: %d executables copied from the package as they are%s"
+        % (app0, n, "; %d entry names refused (outside the folder)" % refused if refused else ""))
     cmd = [sys.executable or "python3", "-I", stubs_tool, helper, pkg, app0] + (["--cache-dir", cache_dir] if cache_dir else [])
     r = run(cmd)
     if getattr(r, "returncode", 1) != 0:
@@ -298,6 +351,7 @@ def make_game_folder(pkg, helper, app0, cache_dir, stubs_tool, log=print, client
     with open(tmp, "w") as f:
         json.dump(_pkg_stamp(pkg), f, indent=1, sort_keys=True)
     os.replace(tmp, mark)
+    os.remove(making)
     return True
 
 

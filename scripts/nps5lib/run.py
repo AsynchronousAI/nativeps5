@@ -327,6 +327,26 @@ def select_binary(g, p, titles, arm, bin_opt, patch_opt, environ, build_dry=True
                 state="ready" if os.path.isfile(out) else ("build" if os.path.isfile(src) else "missing"))
 
 
+def ensure_game_folder(plan, environ):
+    """titles GAME is a package whose game folder is not made yet: make it (once; pkgsource.make_game_folder). -> None, or why it
+    could not be made. Nothing is made when the start is refused anyway (no helper, NPS5_PKG naming another package):
+    pkgsource.source_of reports that."""
+    g = getattr(plan, "game", None) or {}
+    if g.get("kind") != "package" or g.get("made"):
+        return None
+    ps = _pkgsource()
+    helper = plan.env.get("NPS5_PKGFSD", "")
+    if not helper or ps.package_mismatch(g, plan.env):
+        return None
+    try:
+        ps.make_game_folder(g["pkg"], helper, g["app0"], plan.env.get("NPS5_PKG_CACHE_DIR"), ps.stubs_tool(environ),
+                            log=lambda m: print(m, file=sys.stderr))
+    except OSError as e:
+        return "cannot make the game folder from %s: %s" % (g["pkg"], e)
+    g["made"] = True
+    return None
+
+
 def eboot_sources(mo, plan, pm=None):
     """Where the eboot the binary was translated from may be: [(label, key-or-None, opener)] (the plan's APP0 eboot.bin, the
     path the translator recorded, the package's eboot.bin through the helper). Nothing is opened here."""
@@ -764,13 +784,19 @@ def compose(tid, opts, environ=None, g=None):
         plan.put(k, v, "--env")
     if "NPS5_TITLE_RUN" in plan.env:
         plan.env["NPS5_TITLE_RUN"] = "1"
+    # 5a. GAME is a package: its game folder is made now (once), before the level files are read below (a start that made it
+    #     later had no level fixes on its first launch)
+    if not opts.get("dry"):
+        why = ensure_game_folder(plan, environ)
+        if why:
+            raise Refuse(why, 2)
     # 5b. the player's scenery setting (off unless asked: nothing is added)
     scenery_overlay(plan, p, opts, environ, scratch, titles.get("APP0") or "", bool(opts.get("dry")), gpu)
     # checks and binary
     check_final(g, p, plan, secs, environ, gpu)
     # where the files come from: the folder, or the package when NPS5_PKG + NPS5_PKGFSD are in the final environment (the runtime's rule)
     ps = _pkgsource()
-    plan.source = ps.source_of(plan.env, titles.get("APP0") or "")
+    plan.source = ps.source_of(plan.env, titles.get("APP0") or "", game)
     if plan.source["mode"] == "pkg" or plan.source["problems"]:
         plan.warnings.append(ps.describe(plan.source, plan.env))
     plan.warnings += ["app0 source: " + n for n in plan.source["notes"] + game["notes"]]
@@ -1490,17 +1516,13 @@ def execute(plan, opts, environ, queue_factory=Queue, popen=subprocess.Popen, ha
               "copied in fails at start with \"Vulkan Portability lacks VK_KHR_surface\"" % (why, plan.tid), file=sys.stderr); return 2
     g = getattr(plan, "game", None) or {}
     if g.get("kind") == "package" and not g.get("made"):
-        ps = _pkgsource()
-        try:
-            ps.make_game_folder(g["pkg"], plan.env.get("NPS5_PKGFSD", ""), g["app0"], plan.env.get("NPS5_PKG_CACHE_DIR"), ps.stubs_tool(environ),
-                                log=lambda m: print(m, file=sys.stderr))
-        except OSError as e:
-            print("nps5 run: cannot make the game folder from %s: %s" % (g["pkg"], e), file=sys.stderr); return 2
-        g["made"] = True
-        plan.source = ps.source_of(plan.env, g["app0"])
+        why = ensure_game_folder(plan, environ)
+        if why:
+            print("nps5 run: %s" % why, file=sys.stderr); return 2
+        plan.source = _pkgsource().source_of(plan.env, g["app0"], g)
     if not os.path.isdir(plan.titles.get("APP0", "")):
         print("nps5 run: APP0 %r is not a folder (set it in %s)" % (plan.titles.get("APP0"), plan.titles_path), file=sys.stderr); return 2
-    src = getattr(plan, "source", None) or _pkgsource().source_of(plan.env, plan.titles.get("APP0", ""))
+    src = getattr(plan, "source", None) or _pkgsource().source_of(plan.env, plan.titles.get("APP0", ""), getattr(plan, "game", None))
     if src["problems"]:
         for why in src["problems"]:
             print("nps5 run: %s (%s)" % (why, plan.titles_path), file=sys.stderr)
