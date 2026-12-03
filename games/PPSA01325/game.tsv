@@ -21,6 +21,7 @@ env	KYTY_RT_BUDGET_GUARD=1	gpu=kyty	RT dispatches skipped while lanes exhaust th
 env	NPS5_KYTY_ALIAS_TRIM_MS=1000	gpu=kyty	alias views no longer count twice in the footprint (Untagged guest memory reached 9.7 GB at the first level load)
 env	KYTY_TEXTURE_RESIDENT_TRIM=1	gpu=kyty	memory; the texture mip skip above needs it
 env	KYTY_FOOTPRINT_GOVERNOR=1	gpu=kyty	above 86 % of the self memory limit the GC budget is scaled down so stale resources go before the exit-86 guard; the limit itself is not raised
+env	NPS5_SELF_MEM_LIMIT_MB=17408	gpu=kyty	footprint guard (the default for a 24 GB Mac); a guard, never raised to make a scene pass
 env	KYTY_PIPELINE_SKIP=0	gpu=kyty	draws always wait for their pipeline: with 1 a draw whose pipeline is still compiling is skipped, and when that is a lighting pass the whole frame's lighting breaks until it is built
 env	kk_fake_depth_bounds=true	-	as PPSA21564: KosmicKrisp: Metal has depth bounds only on the newest GPU family
 env	KK_MSL_COMPRESS=1	-	as PPSA21564: smaller Metal source
@@ -43,7 +44,6 @@ env	KK_PIPELINE_ARCHIVE_FLUSH_S=1800	gpu=kyty	as PPSA21564: (same; `nps5 cache p
 env	KYTY_FPS_LIMIT_MILLI=auto	gpu=kyty	as PPSA21564: frame cap from the window's display: fixed R Hz -> R/n, adaptive (ProMotion) -> none; presents stay immediate
 env	KYTY_FAULT_CLASS=1	gpu=kyty	as PPSA21564: learned read class per guest page: pages the CPU polls every frame stay readable (fewer fault waits)
 env	KYTY_CLEAN_PAGE=1	gpu=kyty	as PPSA21564: a store to a page whose GPU bytes are already published skips the drain
-env	KYTY_NATIVE_INDIRECT_MESH=1	gpu=kyty	as PPSA21564: the per-frame indirect mesh draw is converted on the GPU instead of the CP waiting for its argument record (Apes p50 34.4/34.3 -> 32.9 ms, CP commit 31 -> 17 ms; Sky Garden neutral; c2design-2026-11-26 section 7)
 env	KYTY_ALIAS_REBUILD_PARTIAL=1	gpu=kyty	as PPSA21564: a partly owned render target is rebuilt only in the blocks it does not own (Sky Garden tiler traffic 2.4 -> 1.8-2.0 GB/s)
 env	KYTY_CP_LEAD_MAX_MS=16	gpu=kyty	as PPSA21564: the command processor runs at most 16 ms ahead of the GPU (Sky Garden: moving mean -3.5 ms, p90 -6.5 ms, frames over 70 ms -55 %)
 env	KYTY_DEPTH_FEEDBACK_USAGE=0	gpu=kyty	as PPSA21564: depth targets keep their lossless compression (about -2 ms GPU per frame in the rpass A/B/A; in every best-stack run since 2026-11-19); the Kyty default is on, so the word must be set
@@ -53,10 +53,8 @@ env	KYTY_SUBRES_CONTAINS=1	gpu=kyty	as PPSA21564: image subresources compared by
 env	KYTY_DEPTH_GROW_RECREATE=1	gpu=kyty	as PPSA21564: a depth target narrower than the request is recreated (upstream KytyPS5 #2417)
 env	KYTY_FAULT_HOST_READBACK=1	gpu=kyty	as PPSA21564: a write fault on GPU bytes whose writers completed copies them on the host instead of waiting for the GPU backlog (fewer CPU stalls; no frame-rate gain measured)
 env	KYTY_PIPELINE_TAKE_TIMEOUT_MS=8000	gpu=kyty	as PPSA21564: a draw waits at most 8 s for a pipeline build that never returns, then is skipped until it does (freeze seen once, 2026-11-22)
-env	KYTY_PIPELINE_LIST_TWINS=1	gpu=kyty	as PPSA21564: the list replay (prepare and launch phase) also builds each list pipeline in its other mip-statistics form (instrumented <-> plain pixel module): a draw picks the form from its bound images, so the form the list did not record compiled in play (hoover_beach: 32 pipelines every launch); needs a Kyty with the switch (938e8952f), older builds ignore it
 env	KYTY_CLOSE_SAVE_TIMEOUT_MS=5000	gpu=kyty	as PPSA21564: closing the window exits within 5 s even if the pipeline cache save is stuck
 env	NPS5_QOS_GPU=rt	gpu=kyty	as PPSA21564: the GPU-feeding threads run at real-time priority (Sky Garden A/B/A on an M5: mean frame time 41.7 / 38.9 / 41.1 ms, -6.1 %, game speed 98-99 %)
-env	KYTY_PIPELINE_FAST_FIRST=1	gpu=kyty	fast first compile (PPSA21564 uses it; the preset has 0)
 env	ASTROHYBRID_CACHE_TITLE_ID=PPSA01325	gpu=kyty	cache id: without it Kyty ignores the pipeline list ("no title id")
 env	NPS5_WINDOW_TITLE_NAME=AstrosPlayroom	-	window title label
 env	KYTY_PIPELINE_CACHE_SAVE_INTERVAL_S=20	gpu=kyty	pipeline cache saves
