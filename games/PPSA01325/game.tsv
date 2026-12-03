@@ -11,7 +11,7 @@ gpu_profile_ban	on
 run_secs	default=150	max=300
 blank_fail_s	150
 stall_fail_s	180
-cache	kind=journal	dir=player	app_ver=01.905.000	limit_mb=896
+cache	kind=kyplst	dir=player	limit_mb=896	app_ver=01.905.000
 
 env	NPS5_GPU=kyty	gpu=kyty	back end selector word
 env	KYTY_EOP_TIMESTAMPS=cbtime	gpu=kyty	record-time clocks instead of the preset counter-heap timestamps (refused by the env_forbidden row below)

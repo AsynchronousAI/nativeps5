@@ -352,6 +352,36 @@ class AstroProfileTests(unittest.TestCase):
         self.assertEqual(d["NPS5_QOS_GPU"], "rt")
 
 
+class PlayroomListTests(unittest.TestCase):
+    """playroom (2026-12-03): PPSA01325 ships the upstream KytyPS5 list (Jetsku 1dcc839f, 732 pipelines) as a kyplst cache.
+    The row is in that profile only; the list's .verified record must name these exact bytes and the profile's version."""
+    D = os.path.join(game.REPO, "games", "PPSA01325")
+
+    def row(self, tid):
+        p = game.Profile(os.path.join(game.REPO, "games", tid))
+        return p.one("cache", "")
+
+    def test_cache_row_is_kyplst_for_this_title(self):
+        words = self.row("PPSA01325").split("\t")
+        self.assertEqual(words[0], "kind=kyplst")
+        self.assertIn("app_ver=01.905.000", words)
+
+    def test_verified_record_matches_the_list(self):
+        import hashlib
+        data = open(os.path.join(self.D, "pipelines.kyplst"), "rb").read()
+        rec = dict(l.split("=", 1) for l in open(os.path.join(self.D, "pipelines.kyplst.verified")).read().splitlines() if "=" in l and not l.startswith("#"))
+        self.assertEqual(rec["sha256"], hashlib.sha256(data).hexdigest())
+        self.assertEqual(rec["result"], "verify: no shader code in the list")
+        self.assertEqual(rec["title"], "PPSA01325 01.905.000")
+        self.assertEqual(data[:7], b"KYPLST1")
+
+    def test_synthetic_profile_without_the_row_has_no_list(self):
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, "PPSA00001"))
+            open(os.path.join(d, "PPSA00001", "game.tsv"), "w").write("title_id\tPPSA00001\nname\tFixture\ncache\tkind=journal\tdir=player\n")
+            self.assertEqual(game.Profile(os.path.join(d, "PPSA00001")).one("cache", "").split("\t")[0], "kind=journal")
+
+
 class AstroListTwinsTests(unittest.TestCase):
     """lcdiag (2026-11-30): KYTY_PIPELINE_LIST_TWINS=1 is an ASTRO BOT kyty profile word (the list replay also builds each list
     pipeline's other mip-statistics form, so it does not compile in play). Game-specific until validated on another title:
