@@ -15,13 +15,13 @@ cache	kind=kyplst	dir=player	limit_mb=896	app_ver=01.905.000
 
 env	NPS5_GPU=kyty	gpu=kyty	back end selector word
 env	KYTY_EOP_TIMESTAMPS=cbtime	gpu=kyty	record-time clocks instead of the preset counter-heap timestamps (refused by the env_forbidden row below)
-env	KYTY_VRAM_BUDGET_MB=6144	gpu=kyty	GPU memory budget: the default was 10.4 GiB and the process reached the 18944 MiB self limit after about 2.5 minutes (same value as PPSA21564 on a 24 GB Mac)
+env	KYTY_VRAM_BUDGET_MB=6144	gpu=kyty	GPU memory budget: the default was 10.4 GiB and the process reached the self memory limit of a 24 GB Mac after about 2.5 minutes (same value as PPSA21564 on a 24 GB Mac)
 env	KYTY_TEX_MIP_SKIP=2	gpu=kyty	large sampled textures start two levels down, as for PPSA21564
 env	KYTY_RT_BUDGET_GUARD=1	gpu=kyty	RT dispatches skipped while lanes exhaust the BVH node budget
 env	NPS5_KYTY_ALIAS_TRIM_MS=1000	gpu=kyty	alias views no longer count twice in the footprint (Untagged guest memory reached 9.7 GB at the first level load)
 env	KYTY_TEXTURE_RESIDENT_TRIM=1	gpu=kyty	memory; the texture mip skip above needs it
 env	KYTY_FOOTPRINT_GOVERNOR=1	gpu=kyty	above 86 % of the self memory limit the GC budget is scaled down so stale resources go before the exit-86 guard; the limit itself is not raised
-env	NPS5_SELF_MEM_LIMIT_MB=17408	gpu=kyty	footprint guard (the default for a 24 GB Mac); a guard, never raised to make a scene pass
+env	NPS5_SELF_MEM_LIMIT_MB=17408	gpu=kyty,ram>=24	footprint guard on 24 GB Macs and up (a guard, never raised to make a scene pass); smaller Macs keep their own lower limit (a fixed row above it is refused)
 env	KYTY_PIPELINE_SKIP=0	gpu=kyty	draws always wait for their pipeline: with 1 a draw whose pipeline is still compiling is skipped, and when that is a lighting pass the whole frame's lighting breaks until it is built
 env	kk_fake_depth_bounds=true	-	as PPSA21564: KosmicKrisp: Metal has depth bounds only on the newest GPU family
 env	KK_MSL_COMPRESS=1	-	as PPSA21564: smaller Metal source
