@@ -123,6 +123,19 @@ class T(unittest.TestCase):
         self.assertGreater(len(lst.perms), 1400)
         self.assertEqual(H.read_list.__name__, "read_list")
 
+    def test_eu_list_has_the_wave32_compute_variants(self):
+        # v1.4.7: four compute override guests have a second static variant (word 2 = 32, wave 32) that a fresh player's prepare
+        # compiles; the list must carry it next to the word-2 = 64 one, or the level that dispatches it compiles live.
+        p = os.path.join(HERE, "..", "games", "PPSA21567", "pipelines.kyplst")
+        import shutil
+        if not os.path.isfile(p) or shutil.which("zstd") is None:
+            self.skipTest("no shipped list or no zstd")
+        lst = H.read_list(p)
+        for g in (0x7d6adb7b679153e0, 0xb0a23ff741d0a9a3, 0xb2a501f77073243a, 0xd8a91ee3952e4bd3):
+            words2 = sorted({s[4][2] for s in lst.shaders if s[0] == H.COMPUTE and s[1] == g})
+            self.assertIn(32, words2, "guest %016x" % g)
+            self.assertTrue(any(p_[0][1] == g and p_[0][4][2] == 32 for p_ in lst.perms), "permutation of guest %016x" % g)
+
     def test_bad_list(self):
         with tempfile.TemporaryDirectory() as d:
             p = os.path.join(d, "x")
