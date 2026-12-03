@@ -120,6 +120,41 @@ class Rewrite(unittest.TestCase):
         self.assertTrue(text.startswith("#"))
 
 
+class BundleCheck(unittest.TestCase):
+    """revfix 2026-12-03: an `nps5 build` that ignores NPS5_LAUNCH_ENV_FILE / NPS5_BUILD_KYTY_LIB (an older ps5recomp) makes an
+    AnyPS5-only .app; the packer names that instead of printing Ready."""
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
+        self.app = os.path.join(self.tmp.name, "T.app")
+        os.makedirs(os.path.join(self.app, "Contents", "Resources")); os.makedirs(os.path.join(self.app, "Contents", "Frameworks"))
+        self.env = {"KYTY_PLAIN": "1", "KYTY_PROGRAM_CACHE_PATH": "${SUPPORT}/kyty-cache/ab/x.programs.bin"}
+        self.lib = "/srv/user/kyty/kyty_gpu.dylib"
+
+    def launch_env(self, lines):
+        with open(os.path.join(self.app, "Contents", "Resources", "launch.env"), "w") as f:
+            f.write("\n".join(["# fixed lines", "NPS5_TITLE_ID=PPSA00000"] + lines) + "\n")
+
+    def test_complete_bundle_passes(self):
+        self.launch_env(["NPS5_GPU=kyty", "NPS5_KYTY_GPU_LIB=${CONTENTS}/Frameworks/kyty_gpu.dylib"] + [f"{k}={v}" for k, v in self.env.items()])
+        open(os.path.join(self.app, "Contents", "Frameworks", "kyty_gpu.dylib"), "w").write("x")
+        self.assertEqual(P.bundle_problems(self.app, self.env, self.lib), [])
+        self.assertEqual(P.bundle_problems(self.app, self.env, ""), [])
+
+    def test_anyps5_only_bundle_is_named(self):
+        self.launch_env([])                                   # what a build without the two variables writes
+        bad = P.bundle_problems(self.app, self.env, self.lib)
+        self.assertIn("launch.env lacks KYTY_PLAIN=1", bad)
+        self.assertIn("Contents/Frameworks/kyty_gpu.dylib is missing", bad)
+        self.assertIn("launch.env lacks NPS5_GPU=kyty", bad)
+        self.assertIn("NPS5_LAUNCH_ENV_FILE", bad[-1])
+
+    def test_changed_value_and_missing_file(self):
+        self.launch_env(["KYTY_PLAIN=2", "KYTY_PROGRAM_CACHE_PATH=${SUPPORT}/kyty-cache/ab/x.programs.bin"])
+        self.assertEqual(P.bundle_problems(self.app, self.env, "")[:1], ["launch.env lacks KYTY_PLAIN=1"])
+        os.remove(os.path.join(self.app, "Contents", "Resources", "launch.env"))
+        self.assertIn("is missing", P.bundle_problems(self.app, self.env, "")[0])
+
+
 class NoWayToMoveOrEmbedTheDump(unittest.TestCase):
     def test_options(self):
         out = subprocess.run([sys.executable, "-I", os.path.join(REPO, "tools", "pack_standalone_app.py"), "--help"],

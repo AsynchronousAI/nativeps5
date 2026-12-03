@@ -174,6 +174,28 @@ def _find_app(apps_dir: str, title_id: str) -> str:
     raise SystemExit(f"no .app for {title_id} in {apps_dir} after nps5 build")
 
 
+def bundle_problems(app: str, env: dict[str, str], kyty_lib: str) -> list[str]:
+    """What the .app that `nps5 build` made lacks: every composed KEY=VALUE line in Contents/Resources/launch.env and, with a Kyty
+    library, that library in Contents/Frameworks and the launch lines that select it. A ps5recomp without NPS5_LAUNCH_ENV_FILE /
+    NPS5_BUILD_KYTY_LIB ignores both variables and builds an AnyPS5-only .app; this names that instead of printing "Ready"."""
+    path = os.path.join(app, "Contents", "Resources", "launch.env")
+    if not os.path.isfile(path):
+        return [f"{path} is missing"]
+    with open(path, encoding="utf-8", errors="replace") as f:
+        have = {l.rstrip("\r") for l in f.read().split("\n")}
+    out = [f"launch.env lacks {k}={v}" for k, v in sorted(env.items()) if f"{k}={v}" not in have]
+    if kyty_lib:
+        name = os.path.basename(kyty_lib)
+        if not os.path.isfile(os.path.join(app, "Contents", "Frameworks", name)):
+            out.append(f"Contents/Frameworks/{name} is missing")
+        for line in ("NPS5_GPU=kyty", "NPS5_KYTY_GPU_LIB=${CONTENTS}/Frameworks/" + name):
+            if line not in have:
+                out.append(f"launch.env lacks {line}")
+    if out:
+        out.append("is the ps5recomp `nps5 build` one that reads NPS5_LAUNCH_ENV_FILE and NPS5_BUILD_KYTY_LIB?")
+    return out
+
+
 def pack(dump_dir: str, jobs: int) -> str:
     environ = _resolve_env()
     param = os.path.join(dump_dir, "sce_sys", "param.json")
@@ -200,6 +222,9 @@ def pack(dump_dir: str, jobs: int) -> str:
         subprocess.run([NPS5_BIN, "build", dump_dir, "-o", apps_dir, "-j", str(jobs)], check=True, env=build_env)
 
     app = _find_app(apps_dir, title_id)
+    bad = bundle_problems(app, env, kyty_lib)
+    if bad:
+        raise SystemExit(f"{app}: the .app does not carry the composed environment:\n  " + "\n  ".join(bad))
     res = os.path.join(app, "Contents", "Resources")
     for src, name in resources:
         shutil.copy2(src, os.path.join(res, name))
