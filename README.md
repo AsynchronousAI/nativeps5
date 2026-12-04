@@ -45,7 +45,7 @@ You need your own legally dumped copy of each game. Each game's note records the
 - **First start:** rebuilds the shader cache (times under Performance). The first-start crash at the end of the loading card (an Apple Metal bug hit when MetalFX starts during the shader-archive save) is fixed since v1.4.2. SAROS: the first start with an empty cache opens and closes a small warm-up window by itself, which is not a crash.
 - **macOS 27:** M4 Pro class and M5 class are checked by our OS gate; M6 class is not gated on macOS 27.
 - **Saves:** early-preview data. Keep a backup of your save folder.
-- **Controller:** DualSense, DualShock 4, Switch Pro and Xbox pads through SDL; DualSense haptics; motion controls need a pad with a gyro.
+- **Controller:** DualSense, DualShock 4, Switch Pro and Xbox pads through SDL; DualSense haptics; motion controls need a pad with a gyro. Keyboard and mouse also work: the keyboard as a pad, the mouse as the right stick (F7) or the touch pad ([keys](docs/keyboard.md)).
 - **No online features and no trophies.**
 
 Details and causes: [ASTRO BOT known issues](games/PPSA21564/README.md#known-issues), [the SAROS note](games/PPSA07631/README.md) and the "Known limits" of each release in [CHANGELOG.md](CHANGELOG.md).
