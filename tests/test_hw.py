@@ -287,7 +287,7 @@ class RepoTables(unittest.TestCase):
 
     def test_memory_trim_only_on_16gb_macs(self):
         # USER 2026-12-04: MallocLargeCache=0 (large-free cache off) costs ~2-3 fps p50 on ASTRO (box 3, hero_aloy 20.2 -> 25.3
-        # with it off); it stays only where RAM is the limit. Every profile row carrying it is ram<=16; 24/32/48 GB never get it.
+        # with it off); it stays only where RAM is the limit: the ASTRO row is ram<=16, 24/32/48 GB never get it.
         def env(t, h):
             out, err = io.StringIO(), io.StringIO()
             with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
@@ -297,6 +297,9 @@ class RepoTables(unittest.TestCase):
         for d in sorted(glob.glob(os.path.join(HERE, "..", "games", "*", "game.tsv"))):
             rows += [(os.path.basename(os.path.dirname(d)), l.split("\t")) for l in open(d) if l.startswith("env\tMallocLargeCache=")]
         self.assertEqual(sorted(t for t, _ in rows), ["PPSA07631", "PPSA21567"])
+        # SAROS keeps it on every Mac (main/USER default 12-04: its 24 GB guard exits came without it; 16 GB cannot run SAROS)
+        self.assertEqual([f[2] for t, f in rows if t == "PPSA07631"], ["gpu=kyty"])
+        rows = [(t, f) for t, f in rows if t != "PPSA07631"]
         for t, f in rows:
             self.assertIn("ram<=16", f[2].split(","), t)
             for h in ("m4pro-24g", "m5-32g", "m4max-48g"):
