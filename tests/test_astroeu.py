@@ -79,7 +79,7 @@ class AstroEUProfile(unittest.TestCase):
         self.assertEqual(e["ASTROHYBRID_CACHE_TITLE_ID"], EU)
 
     # rows measured on 01.019 only (box 3); 01.007 keeps its own set
-    EU_ONLY_ENV = {("MallocLargeCache=0", "gpu=kyty"), ("NPS5_PHYS_SUBSTEP_WORLD_CLAMP=1", "-"),
+    EU_ONLY_ENV = {("MallocLargeCache=0", "gpu=kyty,ram<=16"), ("NPS5_PHYS_SUBSTEP_WORLD_CLAMP=1", "-"),
                    ("NPS5_PHYS_DTCLAMP_OBJ=all,a4502f90,a4502150,a454d6f0,a454cb30,a451d4c0,a109bb60", "-")}
 
     def test_generic_env_rows_carried_over(self):
@@ -90,8 +90,12 @@ class AstroEUProfile(unittest.TestCase):
     def test_malloc_large_cache_off_on_kyty_only(self):
         # memtrim019: freed large blocks are returned at once (libmalloc reads the word at process start, so it must be in the
         # launch environment, which the profile env is); not on the anyps5 back end, which was not measured
-        self.assertEqual(env(EU)["MallocLargeCache"], "0")
-        self.assertNotIn("MallocLargeCache", env(EU, "anyps5"))
+        # USER 2026-12-04: 16 GB Macs only (ram<=16): on a 24 GB M5 it cost 20.2 vs 25.3 fps p50 (hero_aloy)
+        lo, hi = game.resolve_hw("m5-16g"), game.resolve_hw("m5-24g")
+        def env_hw(gpu, hw): return {k: v for k, v, _ in game.compose_env(prof(EU), gpu, None, None, "func", hw)}
+        self.assertEqual(env_hw("kyty", lo)["MallocLargeCache"], "0")
+        self.assertNotIn("MallocLargeCache", env_hw("kyty", hi))
+        self.assertNotIn("MallocLargeCache", env_hw("anyps5", lo))
         self.assertTrue(self.EU_ONLY_ENV <= {(r[0], r[1] if len(r) > 1 else "-") for r in prof(EU).get("env")})
         self.assertEqual(prof(JP).get("env_forbidden"), prof(EU).get("env_forbidden"))
 

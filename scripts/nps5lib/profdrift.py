@@ -10,6 +10,8 @@ The register is games/<id>/promotions.tsv (public: words, values, verdicts, evid
     title<TAB>word=value<TAB>verdict<TAB>evidence<TAB>decided<TAB>status<TAB>owner[<TAB>note]
     verdict  KEEP | NEUTRAL | LOSS
     status   pending | landed <commit> | rejected | optin (decided to stay opt-in: not a profile word)
+    note     may name the hardware the row was decided for, `hw=<class>` (e.g. hw=m4-16g): the row is checked against the profile
+             composed for that Mac (a word gated by a profile condition such as ram<=16), else against this Mac's.
     word     an environment word, or NAME[item]=value for one `item=value` element of a comma list word, e.g.
              NPS5_UECVAR_SET[r.Nanite.PrimShaderRasterization]=0 . A word starting with `?` is not resolved yet (owner fills it in).
 
@@ -108,7 +110,16 @@ def _game(repo):
     return g
 
 
-def compose(repo, tid, environ=None):
+HW_NOTE_RE = re.compile(r"(?:^|\s)hw=(\S+)")
+
+
+def row_hw(row):
+    """The `hw=<class>` a register row's note names, or None (checked against this Mac)."""
+    m = HW_NOTE_RE.search(row.get("note") or "")
+    return m.group(1) if m else None
+
+
+def compose(repo, tid, environ=None, hw=None):
     """-> {KEY: value} the profile gives a player: game.py compose_env on the back end the profile names, plus the deny list file as
     `nps5 run` adds it. The same code path as `nps5 run --dry-run` up to the machine-local layers (titles/<id>.env, scene, cache)."""
     environ = dict(os.environ if environ is None else environ)
@@ -116,7 +127,7 @@ def compose(repo, tid, environ=None):
     try:
         p = g.Profile(*g.find_profile(tid, dict(environ, NPS5_PUBLIC_DIR=repo)))
         gpu = p.one("gpu")
-        env = {k: v for k, v, _ in g.compose_env(p, gpu, None, None, "func", g.resolve_hw(None, environ))}
+        env = {k: v for k, v, _ in g.compose_env(p, gpu, None, None, "func", g.resolve_hw(hw, environ))}
     except g.Err as e:
         raise Fail("compose %s: %s" % (tid, e))
     deny = os.path.join(p.dir, "fast-math-deny.txt")
@@ -142,9 +153,11 @@ def has_word(env, row):
 
 # ---------------------------------------------------------------- check
 def check_rows(rows, env, release=False):
-    """-> (errors, warnings, infos). errors fail the check."""
+    """-> (errors, warnings, infos). errors fail the check. env: the composition, or a function row -> composition."""
     err, warn, info = [], [], []
+    env_of = env if callable(env) else (lambda r: env)
     for r in rows:
+        env = env_of(r)
         tag = "%s %s (line %d, %s)" % (r["title"], r["word"], r["line"], r["evidence"][:60])
         if r["verdict"] == "KEEP" and r["status"] in ("pending", "landed"):
             if r["unresolved"]:
@@ -187,11 +200,13 @@ def cmd_check(args):
             continue
         if problems:
             print("profdrift %s: FAIL register: " % tid + "; ".join(problems)); bad += 1; continue
+        envs = {}
         try:
-            env = compose(repo, tid)
+            for h in sorted({row_hw(r) for r in rows}, key=str):
+                envs[h] = compose(repo, tid, hw=h)
         except Fail as e:
             print("profdrift %s: FAIL %s" % (tid, e)); bad += 1; continue
-        err, warn, info = check_rows(rows, env, release)
+        err, warn, info = check_rows(rows, lambda r: envs[row_hw(r)], release)
         keeps = sum(1 for r in rows if r["verdict"] == "KEEP" and r["status"] in ("pending", "landed"))
         for m in warn: print("profdrift %s: WARN %s" % (tid, m))
         for m in err: print("profdrift %s: FAIL %s" % (tid, m))
@@ -208,8 +223,8 @@ def cmd_list(args):
     for tid in titles:
         rows, problems = read_register(repo, tid)
         if rows is None: print("%s: no register" % tid); continue
-        env = compose(repo, tid)
         for r in rows:
+            env = compose(repo, tid, hw=row_hw(r))
             st = "IN-PROFILE" if has_word(env, r) else ("UNRESOLVED" if r["unresolved"] else "not in profile")
             print("%s\t%s\t%s\t%s %s\t%s\t%s" % (tid, r["word"], r["verdict"], r["status"], r["commit"], st, r["owner"]))
         for p in problems: print("%s: PROBLEM %s" % (tid, p))

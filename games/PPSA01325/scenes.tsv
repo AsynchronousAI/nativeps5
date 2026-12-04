@@ -2,4 +2,4 @@
 # This title has no level argument (`-lvl` is ASTRO BOT's): a level is reached as a PS5 activity, i.e. a game intent
 # (env:NPS5_GAME_INTENT, the recomp runtime hands it to the title as the home screen would). Activity ids: the title's own UDS data.
 title	-	-	scene:title_new	60	new	Title screen
-activity:*	-skipIntro env:NPS5_GAME_INTENT=launchActivity:activityId={name}	-	time:120	150	-	Any activity by its id (needs a save past the opening; the runtime of nps5-one-recomp-v147-intent or later)
+activity:*	-skipIntro env:NPS5_GAME_INTENT=launchActivity:activityId={name}	-	time:120	150	-	Any activity by its id (needs a save past the opening and a runtime with game intents: not in v1.4.7, where the title stays in the hub)

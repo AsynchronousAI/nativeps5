@@ -56,6 +56,17 @@ class Check(unittest.TestCase):
         e, w, _ = P.check_rows(rows, {}, release=True)
         self.assertEqual((len(e), len(w)), (1, 0))
 
+    def test_row_for_a_named_mac_is_checked_on_that_composition(self):
+        # a word gated by a profile condition (ram<=16) is decided for that Mac: the note names it (hw=<class>)
+        rows, bad = P.parse_register(HEAD + "\t".join(row("M=0", status="landed abc1234")) + "\thw=m5-16g (16 GB only)\n" +
+                                     "\t".join(row("A=1", status="landed abc1234")) + "\n")
+        self.assertEqual(bad, []); self.assertEqual([P.row_hw(r) for r in rows], ["m5-16g", None])
+        envs = {"m5-16g": {"M": "0", "A": "1"}, None: {"A": "1"}}
+        e, w, i = P.check_rows(rows, lambda r: envs[P.row_hw(r)])
+        self.assertEqual((e, w, len(i)), ([], [], 2))
+        e, _, _ = P.check_rows(rows, lambda r: envs[None])      # checked on a 24 GB Mac's composition it would be a regression
+        self.assertEqual(len(e), 1)
+
     def test_landed_missing_fails_and_wrong_value(self):
         rows = self.rows(row("A=1", status="landed abc1234"))
         e, _, _ = P.check_rows(rows, {"A": "2"})
