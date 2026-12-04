@@ -286,8 +286,8 @@ class RepoTables(unittest.TestCase):
     def rows(self): return [c for _, c in game.hw_default_rows()]
 
     def test_memory_trim_only_on_16gb_macs(self):
-        # USER 2026-12-04: MallocLargeCache=0 (large-free cache off) costs ~2-3 fps p50 on ASTRO (box 3, hero_aloy 20.2 -> 25.3
-        # with it off); it stays only where RAM is the limit: the ASTRO row is ram<=16, 24/32/48 GB never get it.
+        # USER 2026-12-04: MallocLargeCache=0 (large-free cache off) stays only where memory is the limit (box 3 hero_aloy runs with and without it: 20.2-21.4 vs 20.9-25.3
+        # with the physics words on in both). the ASTRO row is ram<=16, 24/32/48 GB never get it.
         def env(t, h):
             out, err = io.StringIO(), io.StringIO()
             with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):

@@ -28,7 +28,7 @@ You need your own legally dumped copy of each game. Each game's note records the
 
 - **Preview software.** Apple silicon only. ASTRO BOT (01.007 `PPSA21564` and the EU package 01.019 `PPSA21567`) is the one supported title; verified on an M4 Pro and an M5 Pro (24 GB) with macOS 26 and 27. M1, M2 and M3 Macs are untested.
 - **You need your own legally dumped copy** of the game; nothing from any game is here or in the components.
-- **Memory:** 24 GB or more. `nps5 run` keeps a memory self-limit (about 18.9 GB on a 24 GB Mac) that is never raised for a scene. A 16 GB Mac will not run an ASTRO BOT level or SAROS. Since v1.4.7 the ASTRO BOT EU 01.019 memory trim (`MallocLargeCache=0`) is set only on 16 GB Macs, where memory is the limit; on larger Macs it cost about 2 fps.
+- **Memory:** 24 GB or more. `nps5 run` keeps a memory self-limit (about 18.9 GB on a 24 GB Mac) that is never raised for a scene. A 16 GB Mac will not run an ASTRO BOT level or SAROS. Since v1.4.7 the ASTRO BOT EU 01.019 memory trim (`MallocLargeCache=0`) is set only on 16 GB Macs, where memory is the limit.
 
 ### Per game
 
