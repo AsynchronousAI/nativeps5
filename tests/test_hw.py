@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests for scripts/nps5lib/hw.py (hardware detection, machine class, derived limits) and the hardware conditions of
 games/game.py. No real hardware is read except in one smoke test; machines are fake sysctl tables or specs."""
-import importlib.util, io, os, sys, tempfile, unittest, contextlib
+import glob, importlib.util, io, os, sys, tempfile, unittest, contextlib
 sys.dont_write_bytecode = True
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -284,6 +284,24 @@ class GameHw(unittest.TestCase):
 class RepoTables(unittest.TestCase):
     """The committed tables: games/hw-defaults.tsv and the real profiles."""
     def rows(self): return [c for _, c in game.hw_default_rows()]
+
+    def test_memory_trim_only_on_16gb_macs(self):
+        # USER 2026-12-04: MallocLargeCache=0 (large-free cache off) costs ~2-3 fps p50 on ASTRO (box 3, hero_aloy 20.2 -> 25.3
+        # with it off); it stays only where RAM is the limit. Every profile row carrying it is ram<=16; 24/32/48 GB never get it.
+        def env(t, h):
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                rc = game.main([t, "--env", "--hw", h], {})
+            return rc, out.getvalue()
+        rows = []
+        for d in sorted(glob.glob(os.path.join(HERE, "..", "games", "*", "game.tsv"))):
+            rows += [(os.path.basename(os.path.dirname(d)), l.split("\t")) for l in open(d) if l.startswith("env\tMallocLargeCache=")]
+        self.assertEqual(sorted(t for t, _ in rows), ["PPSA07631", "PPSA21567"])
+        for t, f in rows:
+            self.assertIn("ram<=16", f[2].split(","), t)
+            for h in ("m4pro-24g", "m5-32g", "m4max-48g"):
+                rc, out = env(t, h); self.assertEqual(rc, 0, (t, h)); self.assertNotIn("MallocLargeCache", out, (t, h))
+        rc, out = env("PPSA21567", "m4-16g"); self.assertEqual(rc, 0); self.assertIn("MallocLargeCache=0\n", out)
 
     def test_hw_defaults_check_clean(self):
         self.assertEqual(game.check_hw_defaults(), []); self.assertTrue(self.rows())

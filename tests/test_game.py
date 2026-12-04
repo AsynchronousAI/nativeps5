@@ -325,6 +325,8 @@ class SarosMemoryBundleTests(unittest.TestCase):
     def test_bundle_on_kyty(self):
         d = self.compose("kyty")
         for k, v in self.BUNDLE.items():
+            if k == "MallocLargeCache":                         # USER 2026-12-04: 16 GB Macs only (ram<=16); not on an unknown host
+                self.assertNotIn(k, d); continue
             self.assertEqual(d.get(k), v, k)
         # MIP_SKIP is inert without the resident trim: they ship as a pair
         self.assertEqual(d["KYTY_TEXTURE_RESIDENT_TRIM"], "1")
